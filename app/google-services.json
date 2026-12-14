@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "240010297193",
+    "project_id": "tutoring-by-r-k-sharma-27e77",
+    "storage_bucket": "tutoring-by-r-k-sharma-27e77.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:240010297193:android:c444390f7a5bb394a847f8",
+        "android_client_info": {
+          "package_name": "com.tutoringbyrksharma.online"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAEbn9n0Cm0zHGjBf5yUfPcBb84Nd7XEn4"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
