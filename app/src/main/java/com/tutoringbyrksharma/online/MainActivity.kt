@@ -35,7 +35,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Profile(val uid: String, val name: String, val email: String, val role: String)
+private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending")
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 
@@ -47,7 +47,7 @@ private object Repository {
         db.collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
                 if (doc.exists()) done(Profile(uid, doc.getString("name") ?: "Student",
-                    doc.getString("email") ?: "", doc.getString("role") ?: "student"), null)
+                    doc.getString("email") ?: "", doc.getString("role") ?: "student", doc.getString("status") ?: "pending"), null)
                 else done(null, "User profile not found. Ask your administrator for help.")
             }.addOnFailureListener { done(null, it.localizedMessage) }
     }
@@ -62,7 +62,7 @@ private object Repository {
             .addOnSuccessListener { result ->
                 val uid = result.user!!.uid
                 val data = mapOf("uid" to uid, "name" to name.trim(), "email" to email.trim(),
-                    "role" to "student", "createdAt" to FieldValue.serverTimestamp())
+                    "role" to "student", "status" to "pending", "createdAt" to FieldValue.serverTimestamp())
                 db.collection("users").document(uid).set(data)
                     .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
             }.addOnFailureListener { done(it.localizedMessage) }
@@ -134,11 +134,38 @@ private fun TutoringApp() {
                             else Repository.auth.currentUser?.uid?.let { Repository.getProfile(it) { p, e -> profile = p; done(e) } }
                         }
                     })
+                profile != null && profile!!.status != "approved" -> ApprovalPendingScreen(
+                    status = profile!!.status,
+                    onRefresh = {
+                        Repository.auth.currentUser?.uid?.let { uid ->
+                            Repository.getProfile(uid) { value, _ -> profile = value }
+                        }
+                    },
+                    onLogout = { Repository.auth.signOut(); profile = null }
+                )
                 else -> MainScreen(profile!!, dark, { dark = !dark }) {
                     Repository.auth.signOut(); profile = null
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ApprovalPendingScreen(status: String, onRefresh: () -> Unit, onLogout: () -> Unit) {
+    Column(Modifier.fillMaxSize().padding(28.dp), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.HourglassTop, null, Modifier.size(58.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.height(16.dp))
+        Text(if (status == "rejected") "Account not approved" else "Approval pending",
+            style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Spacer(Modifier.height(8.dp))
+        Text(if (status == "rejected")
+            "Your registration was not approved. Please contact the administrator."
+            else "Your account has been created. An administrator must approve it before you can access the app.")
+        Spacer(Modifier.height(20.dp))
+        Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) { Text("Check approval status") }
+        TextButton(onClick = onLogout) { Text("Sign out") }
     }
 }
 
@@ -332,7 +359,8 @@ private fun UserManagement() {
         val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load users"
             else users = snapshot?.documents?.map { d -> Profile(d.id, d.getString("name") ?: "",
-                d.getString("email") ?: "", d.getString("role") ?: "student") } ?: emptyList()
+                d.getString("email") ?: "", d.getString("role") ?: "student",
+                d.getString("status") ?: "pending") } ?: emptyList()
         }
         onDispose { listener.remove() }
     }
@@ -346,13 +374,26 @@ private fun UserManagement() {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
                             Text(user.name, fontWeight = FontWeight.Bold); Text(user.email, style = MaterialTheme.typography.bodySmall)
-                            Text("Role: " + user.role)
+                            Text("Role: " + user.role + " • " + user.status.uppercase(),
+                                style = MaterialTheme.typography.bodySmall)
                         }
                         Box {
-                            TextButton(onClick = { expanded = true }) { Text("Change") }
+                            TextButton(onClick = { expanded = true }) { Text("Manage") }
                             DropdownMenu(expanded, { expanded = false }) {
+                                if (user.status != "approved") {
+                                    DropdownMenuItem(text = { Text("Approve account") }, onClick = {
+                                        expanded = false
+                                        Repository.db.collection("users").document(user.uid).update("status", "approved")
+                                    })
+                                }
+                                if (user.status != "rejected") {
+                                    DropdownMenuItem(text = { Text("Reject account") }, onClick = {
+                                        expanded = false
+                                        Repository.db.collection("users").document(user.uid).update("status", "rejected")
+                                    })
+                                }
                                 listOf("student", "teacher", "admin").forEach { role ->
-                                    DropdownMenuItem(text = { Text(role) }, onClick = {
+                                    DropdownMenuItem(text = { Text("Set role: " + role) }, onClick = {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("role", role)
                                     })
