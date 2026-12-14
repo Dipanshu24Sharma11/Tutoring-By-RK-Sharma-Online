@@ -1,0 +1,17 @@
+{
+  "name": "tutoring-by-rk-sharma-online",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Tutoring By R K Sharma mobile app wrapper",
+  "scripts": {
+    "build:android": "mkdir -p www && cp index.html www/index.html && cap sync android",
+    "open:android": "cap open android"
+  },
+  "dependencies": {
+    "@capacitor/android": "^7.4.3",
+    "@capacitor/core": "^7.4.3"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^7.4.3"
+  }
+}
