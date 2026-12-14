@@ -4,7 +4,8 @@ Native Android application built with **Kotlin, Jetpack Compose, Firebase Authen
 
 ## Features in this initial native build
 - Email/password registration and sign-in only (no Google Sign-In).
-- New accounts are created as Student.
+- New accounts are created as Student with pending approval status.
+- Admin approval is required before new accounts can access app content or chat.
 - Admin, Teacher and Student role model.
 - Firestore-backed Classes, Materials, Assignments and Notices.
 - Shared real-time community text chat.
@@ -19,7 +20,7 @@ Native Android application built with **Kotlin, Jetpack Compose, Firebase Authen
 4. Download `google-services.json` and put it at **`app/google-services.json`** in this repository (inside the app folder, not the repository root).
 5. In Authentication → Sign-in method, enable **Email/Password**. Keep Google disabled.
 6. Create a Cloud Firestore database.
-7. Publish the rules from `firestore.rules` using Firestore → Rules.
+7. Publish the updated rules from `firestore.rules` using Firestore → Rules. These rules require status `approved` for access to app content and chat.
 8. Build again from GitHub Actions after adding the real Firebase config.
 
 **Important:** The GitHub Actions workflow can produce a compile-test APK/AAB before you add the real Firebase file by creating a temporary build-only config during CI. That temporary config is not a working Firebase project. The app will not authenticate or sync until your real `app/google-services.json` is added and a new build is completed.
@@ -29,8 +30,9 @@ Native Android application built with **Kotlin, Jetpack Compose, Firebase Authen
 2. Firebase Console → Authentication → Users: copy that account's UID.
 3. Firestore → Data → `users` collection → open document with that exact UID.
 4. Change its `role` field from `student` to `admin`.
-5. Sign out and sign in again. Admin user management and publishing controls will be available.
-6. Admin can change other accounts to `teacher` or `student`.
+5. Set this first admin user's `status` field to `approved` as well (and keep `role` as `admin`).
+6. Sign out and sign in again. Admin user management and publishing controls will be available.
+7. In User Management, approve or reject pending accounts and assign roles. New users cannot access app content until approved.
 
 Never let public registration choose an Admin role. Do not commit service-account JSON, private keys, keystores, or passwords.
 
