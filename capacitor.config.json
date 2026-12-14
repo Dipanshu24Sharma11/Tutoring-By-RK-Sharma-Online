@@ -1,0 +1,9 @@
+{
+  "appId": "com.tutoringbyrksharma.online",
+  "appName": "Tutoring By R K Sharma",
+  "webDir": "www",
+  "bundledWebRuntime": false,
+  "server": {
+    "androidScheme": "https"
+  }
+}
