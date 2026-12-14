@@ -281,7 +281,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 tabs.forEach { tab -> Tab(selected = page == tab, onClick = { page = tab }, text = { Text(tab) }) }
             }
             when (page) {
-                "Home" -> Dashboard(profile)
+                "Home" -> Dashboard(profile) { destination -> page = destination }
                 "Community" -> CommunityScreen(profile)
                 "Users" -> UserManagement()
                 else -> FeedScreen(page)
@@ -292,25 +292,95 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
 }
 
 @Composable
-private fun Dashboard(profile: Profile) {
-    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
-            Column(Modifier.padding(20.dp)) {
-                Text("Hello, " + profile.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-                Text("Your learning space is ready.")
-                Text("Signed in as " + profile.role.replaceFirstChar { it.uppercase() })
-            }
-        }
-        Text("Your classroom", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        listOf("Classes", "Materials", "Assignments", "Notices", "Community").forEach { label ->
-            Card(Modifier.fillMaxWidth()) {
-                Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.School, null, tint = MaterialTheme.colorScheme.primary)
-                    Spacer(Modifier.width(14.dp)); Text(label, fontWeight = FontWeight.SemiBold)
+private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
+    val sections = buildList {
+        add(Triple("Classes", Icons.Default.School, "Your class schedule and lessons"))
+        add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
+        add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
+        add(Triple("Notices", Icons.Default.Notifications, "Latest classroom updates"))
+        add(Triple("Community", Icons.Default.Forum, "Talk with your learning community"))
+        if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
+    }
+    LazyColumn(
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(
+                Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+            ) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                    Text("WELCOME BACK", style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                    Text(profile.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+                    Text("Your learning space is ready. What would you like to do today?")
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        AssistChip(onClick = { onNavigate("Home") },
+                            label = { Text(profile.role.replaceFirstChar { it.uppercase() }) },
+                            leadingIcon = { Icon(Icons.Default.VerifiedUser, null) })
+                        Spacer(Modifier.width(8.dp))
+                        Text("Tutoring By R K Sharma", style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
         }
-        Text("Choose a section from the tabs above.", style = MaterialTheme.typography.bodySmall)
+        item {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Explore your classroom", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.weight(1f))
+                Text("Tap a card", style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        items(sections.chunked(2)) { pair ->
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                pair.forEachIndexed { index, section ->
+                    val (label, icon, subtitle) = section
+                    Card(
+                        Modifier.weight(1f).height(148.dp).clickable { onNavigate(label) },
+                        colors = CardDefaults.cardColors(
+                            containerColor = if ((sections.indexOf(section) % 2) == 0)
+                                MaterialTheme.colorScheme.secondaryContainer
+                            else MaterialTheme.colorScheme.tertiaryContainer
+                        ),
+                        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+                    ) {
+                        Column(
+                            Modifier.fillMaxSize().padding(14.dp),
+                            verticalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically) {
+                                Icon(icon, contentDescription = null, modifier = Modifier.size(30.dp),
+                                    tint = MaterialTheme.colorScheme.primary)
+                                Icon(Icons.Default.ArrowOutward, contentDescription = "Open $label",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(subtitle, style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth().clickable { onNavigate("Community") }) {
+                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Forum, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Join the community", fontWeight = FontWeight.Bold)
+                        Text("Share updates and chat with members.", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Icon(Icons.Default.ChevronRight, contentDescription = "Open community")
+                }
+            }
+        }
     }
 }
 
