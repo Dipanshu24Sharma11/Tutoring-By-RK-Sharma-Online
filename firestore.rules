@@ -39,7 +39,7 @@ service cloud.firestore {
     match /notices/{id} {
       allow read: if signedIn();
       allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['title','description','url','createdAt','createdBy']);
+        && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
       allow update, delete: if isStaff();
     }
     match /messages/{id} {
