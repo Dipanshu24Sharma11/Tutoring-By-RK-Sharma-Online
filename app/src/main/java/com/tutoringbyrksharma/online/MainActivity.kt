@@ -1,0 +1,367 @@
+package com.tutoringbyrksharma.online
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import com.google.firebase.FirebaseApp
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.ListenerRegistration
+import com.google.firebase.firestore.Query
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        FirebaseApp.initializeApp(this)
+        setContent { TutoringApp() }
+    }
+}
+
+private data class Profile(val uid: String, val name: String, val email: String, val role: String)
+private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
+private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
+
+private object Repository {
+    val auth: FirebaseAuth = FirebaseAuth.getInstance()
+    val db: FirebaseFirestore = FirebaseFirestore.getInstance()
+
+    fun getProfile(uid: String, done: (Profile?, String?) -> Unit) {
+        db.collection("users").document(uid).get()
+            .addOnSuccessListener { doc ->
+                if (doc.exists()) done(Profile(uid, doc.getString("name") ?: "Student",
+                    doc.getString("email") ?: "", doc.getString("role") ?: "student"), null)
+                else done(null, "User profile not found. Ask your administrator for help.")
+            }.addOnFailureListener { done(null, it.localizedMessage) }
+    }
+
+    fun signIn(email: String, password: String, done: (String?) -> Unit) {
+        auth.signInWithEmailAndPassword(email.trim(), password)
+            .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun signUp(name: String, email: String, password: String, done: (String?) -> Unit) {
+        auth.createUserWithEmailAndPassword(email.trim(), password)
+            .addOnSuccessListener { result ->
+                val uid = result.user!!.uid
+                val data = mapOf("uid" to uid, "name" to name.trim(), "email" to email.trim(),
+                    "role" to "student", "createdAt" to FieldValue.serverTimestamp())
+                db.collection("users").document(uid).set(data)
+                    .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+            }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun observeFeed(collection: String, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        return db.collection(collection).orderBy("createdAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Unable to load content")
+                else done(snapshot?.documents?.map { d -> FeedItem(d.id, d.getString("title") ?: "",
+                    d.getString("description") ?: d.getString("subject") ?: "", d.getString("url") ?: "") } ?: emptyList())
+            }
+    }
+
+    fun publish(collection: String, uid: String, title: String, subject: String, description: String,
+                url: String, dueDate: String, done: (String?) -> Unit) {
+        val data = hashMapOf<String, Any>("title" to title.trim(), "subject" to subject.trim(),
+            "description" to description.trim(), "url" to url.trim(),
+            "createdAt" to FieldValue.serverTimestamp(), "createdBy" to uid)
+        if (collection == "assignments") data["dueDate"] = dueDate
+        db.collection(collection).add(data).addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun sendMessage(profile: Profile, message: String, done: (String?) -> Unit) {
+        db.collection("messages").add(mapOf("uid" to profile.uid, "name" to profile.name,
+            "text" to message.trim(), "createdAt" to FieldValue.serverTimestamp()))
+            .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun observeChat(done: (List<ChatItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        return db.collection("messages").orderBy("createdAt", Query.Direction.ASCENDING).limit(150)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Chat unavailable")
+                else done(snapshot?.documents?.map { d ->
+                    val time = d.getTimestamp("createdAt")?.toDate()?.let {
+                        SimpleDateFormat("hh:mm a", Locale.getDefault()).format(it)
+                    } ?: ""
+                    ChatItem(d.id, d.getString("name") ?: "Member", d.getString("text") ?: "", time)
+                } ?: emptyList())
+            }
+    }
+}
+
+@Composable
+private fun TutoringApp() {
+    var profile by remember { mutableStateOf<Profile?>(null) }
+    var loading by remember { mutableStateOf(Repository.auth.currentUser != null) }
+    var dark by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        val uid = Repository.auth.currentUser?.uid
+        if (uid == null) loading = false
+        else Repository.getProfile(uid) { value, _ -> profile = value; loading = false }
+    }
+    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+        Surface(Modifier.fillMaxSize()) {
+            when {
+                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                profile == null -> AuthScreen(
+                    onLogin = { email, pass, done ->
+                        Repository.signIn(email, pass) { error ->
+                            if (error != null) done(error)
+                            else Repository.auth.currentUser?.uid?.let { Repository.getProfile(it) { p, e -> profile = p; done(e) } }
+                        }
+                    },
+                    onRegister = { name, email, pass, done ->
+                        Repository.signUp(name, email, pass) { error ->
+                            if (error != null) done(error)
+                            else Repository.auth.currentUser?.uid?.let { Repository.getProfile(it) { p, e -> profile = p; done(e) } }
+                        }
+                    })
+                else -> MainScreen(profile!!, dark, { dark = !dark }) {
+                    Repository.auth.signOut(); profile = null
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AuthScreen(
+    onLogin: (String, String, (String?) -> Unit) -> Unit,
+    onRegister: (String, String, String, (String?) -> Unit) -> Unit
+) {
+    var registering by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Icon(Icons.Default.School, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
+        Text("Tutoring By R K Sharma", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(if (registering) "Create your student account" else "Welcome back")
+        if (registering) OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(email, { email = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
+        OutlinedTextField(password, { password = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth(),
+            visualTransformation = PasswordVisualTransformation(), singleLine = true)
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        Button(enabled = !busy && email.isNotBlank() && password.length >= 6 && (!registering || name.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(), onClick = {
+                busy = true
+                val callback: (String?) -> Unit = { result -> busy = false; error = result ?: "" }
+                if (registering) onRegister(name, email, password, callback) else onLogin(email, password, callback)
+            }) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
+            else Text(if (registering) "Create account" else "Sign in")
+        }
+        TextButton(onClick = { registering = !registering; error = "" }) {
+            Text(if (registering) "Already registered? Sign in" else "New student? Create account")
+        }
+        Text("Email and password authentication", style = MaterialTheme.typography.labelSmall)
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
+    var page by remember { mutableStateOf("Home") }
+    var publishDialog by remember { mutableStateOf(false) }
+    val tabs = listOf("Home", "Classes", "Materials", "Assignments", "Notices", "Community") +
+        if (profile.role == "admin") listOf("Users") else emptyList()
+    val staff = profile.role == "admin" || profile.role == "teacher"
+    Scaffold(
+        topBar = { TopAppBar(title = { Column {
+            Text("Tutoring By R K Sharma", fontWeight = FontWeight.Bold)
+            Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+        } }, actions = {
+            IconButton(onClick = toggleTheme) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Theme") }
+            IconButton(onClick = logout) { Icon(Icons.Default.Logout, "Sign out") }
+        }) },
+        floatingActionButton = {
+            if (staff && page in listOf("Classes", "Materials", "Assignments", "Notices"))
+                FloatingActionButton(onClick = { publishDialog = true }) { Icon(Icons.Default.Add, "Add") }
+        }
+    ) { padding ->
+        Column(Modifier.padding(padding).fillMaxSize()) {
+            ScrollableTabRow(selectedTabIndex = tabs.indexOf(page).coerceAtLeast(0)) {
+                tabs.forEach { tab -> Tab(selected = page == tab, onClick = { page = tab }, text = { Text(tab) }) }
+            }
+            when (page) {
+                "Home" -> Dashboard(profile)
+                "Community" -> CommunityScreen(profile)
+                "Users" -> UserManagement()
+                else -> FeedScreen(page)
+            }
+        }
+    }
+    if (publishDialog) PublishDialog(page.lowercase(), profile.uid) { publishDialog = false }
+}
+
+@Composable
+private fun Dashboard(profile: Profile) {
+    Column(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+            Column(Modifier.padding(20.dp)) {
+                Text("Hello, " + profile.name, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                Text("Your learning space is ready.")
+                Text("Signed in as " + profile.role.replaceFirstChar { it.uppercase() })
+            }
+        }
+        Text("Your classroom", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        listOf("Classes", "Materials", "Assignments", "Notices", "Community").forEach { label ->
+            Card(Modifier.fillMaxWidth()) {
+                Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.School, null, tint = MaterialTheme.colorScheme.primary)
+                    Spacer(Modifier.width(14.dp)); Text(label, fontWeight = FontWeight.SemiBold)
+                }
+            }
+        }
+        Text("Choose a section from the tabs above.", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun FeedScreen(page: String) {
+    val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; else -> "notices" }
+    var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(collection) {
+        val listener = Repository.observeFeed(collection, { entries = it }, { error = it })
+        onDispose { listener.remove() }
+    }
+    when {
+        error.isNotBlank() -> Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.error)
+        entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No " + page.lowercase() + " published yet.") }
+        else -> LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(entries) { item ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp)) {
+                        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(item.description)
+                        if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PublishDialog(page: String, uid: String, dismiss: () -> Unit) {
+    var title by remember { mutableStateOf("") }
+    var subject by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var url by remember { mutableStateOf("") }
+    var dueDate by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    val collection = when (page) { "classes" -> "classes"; "materials" -> "materials"; "assignments" -> "assignments"; else -> "notices" }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Publish " + collection) }, text = {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            OutlinedTextField(title, { title = it }, label = { Text("Title") })
+            if (collection != "notices") OutlinedTextField(subject, { subject = it }, label = { Text("Subject") })
+            OutlinedTextField(description, { description = it }, label = { Text("Description") })
+            if (collection == "assignments") OutlinedTextField(dueDate, { dueDate = it }, label = { Text("Due date") })
+            OutlinedTextField(url, { url = it }, label = { Text("External resource URL") })
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        }
+    }, confirmButton = { TextButton(onClick = {
+        if (title.isBlank()) error = "Title is required"
+        else Repository.publish(collection, uid, title, subject, description, url, dueDate) { result ->
+            if (result == null) dismiss() else error = result
+        }
+    }) { Text("Publish") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
+}
+
+@Composable
+private fun CommunityScreen(profile: Profile) {
+    var messages by remember { mutableStateOf<List<ChatItem>>(emptyList()) }
+    var draft by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(Unit) {
+        val listener = Repository.observeChat({ messages = it }, { error = it })
+        onDispose { listener.remove() }
+    }
+    Column(Modifier.fillMaxSize().padding(12.dp)) {
+        Text("Community Chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text("Messages are visible to signed-in app members.", style = MaterialTheme.typography.labelSmall)
+        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            items(messages) { message ->
+                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                    Column(Modifier.padding(12.dp)) {
+                        Text(message.name + " • " + message.time, fontWeight = FontWeight.Bold)
+                        Text(message.message)
+                    }
+                }
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message") }, maxLines = 3)
+            IconButton(enabled = draft.isNotBlank(), onClick = {
+                val value = draft; draft = ""
+                Repository.sendMessage(profile, value) { error = it ?: "" }
+            }) { Icon(Icons.Default.Send, "Send") }
+        }
+    }
+}
+
+@Composable
+private fun UserManagement() {
+    var users by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    DisposableEffect(Unit) {
+        val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
+            if (e != null) error = e.localizedMessage ?: "Unable to load users"
+            else users = snapshot?.documents?.map { d -> Profile(d.id, d.getString("name") ?: "",
+                d.getString("email") ?: "", d.getString("role") ?: "student") } ?: emptyList()
+        }
+        onDispose { listener.remove() }
+    }
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        Text("User Management", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        LazyColumn {
+            items(users) { user ->
+                var expanded by remember { mutableStateOf(false) }
+                Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+                    Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(user.name, fontWeight = FontWeight.Bold); Text(user.email, style = MaterialTheme.typography.bodySmall)
+                            Text("Role: " + user.role)
+                        }
+                        Box {
+                            TextButton(onClick = { expanded = true }) { Text("Change") }
+                            DropdownMenu(expanded, { expanded = false }) {
+                                listOf("student", "teacher", "admin").forEach { role ->
+                                    DropdownMenuItem(text = { Text(role) }, onClick = {
+                                        expanded = false
+                                        Repository.db.collection("users").document(user.uid).update("role", role)
+                                    })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
