@@ -1,6 +1,7 @@
 package com.tutoringbyrksharma.online
 
 import android.os.Bundle
+import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.clickable
@@ -17,6 +18,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
@@ -66,6 +68,52 @@ private object Repository {
                 db.collection("users").document(uid).set(data)
                     .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
             }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun createUserAsAdmin(context: Context, name: String, email: String, password: String,
+                          requestedRole: String, done: (String?) -> Unit) {
+        val secondaryApp = FirebaseApp.getApps(context).firstOrNull { it.name == "AdminUserCreation" }
+            ?: FirebaseApp.initializeApp(context, FirebaseApp.getInstance().options, "AdminUserCreation")!!
+        val secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
+        val secondaryDb = FirebaseFirestore.getInstance(secondaryApp)
+
+        secondaryAuth.createUserWithEmailAndPassword(email.trim(), password)
+            .addOnSuccessListener { result ->
+                val uid = result.user?.uid
+                if (uid == null) {
+                    secondaryAuth.signOut()
+                    done("Account was created but its user ID was unavailable.")
+                    return@addOnSuccessListener
+                }
+                val profileData = mapOf(
+                    "uid" to uid,
+                    "name" to name.trim(),
+                    "email" to email.trim(),
+                    "role" to "student",
+                    "status" to "pending",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+                secondaryDb.collection("users").document(uid).set(profileData)
+                    .addOnSuccessListener {
+                        db.collection("users").document(uid).update(
+                            mapOf("role" to requestedRole, "status" to "approved")
+                        ).addOnSuccessListener {
+                            secondaryAuth.signOut()
+                            done(null)
+                        }.addOnFailureListener { error ->
+                            secondaryAuth.signOut()
+                            done("Account created, but admin approval/role update failed: " +
+                                (error.localizedMessage ?: "Unknown error"))
+                        }
+                    }.addOnFailureListener { error ->
+                        secondaryAuth.currentUser?.delete()
+                        secondaryAuth.signOut()
+                        done(error.localizedMessage ?: "Could not create the user profile.")
+                    }
+            }.addOnFailureListener { error ->
+                secondaryAuth.signOut()
+                done(error.localizedMessage ?: "Could not create account.")
+            }
     }
 
     fun observeFeed(collection: String, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
@@ -353,8 +401,10 @@ private fun CommunityScreen(profile: Profile) {
 
 @Composable
 private fun UserManagement() {
+    val context = LocalContext.current
     var users by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var error by remember { mutableStateOf("") }
+    var showAddUser by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load users"
@@ -365,15 +415,26 @@ private fun UserManagement() {
         onDispose { listener.remove() }
     }
     Column(Modifier.fillMaxSize().padding(14.dp)) {
-        Text("User Management", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("User Management", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${users.size} registered accounts", style = MaterialTheme.typography.bodySmall)
+            }
+            Button(onClick = { showAddUser = true }) {
+                Icon(Icons.Default.PersonAdd, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Add User")
+            }
+        }
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        LazyColumn {
+        LazyColumn(Modifier.weight(1f)) {
             items(users) { user ->
                 var expanded by remember { mutableStateOf(false) }
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(user.name, fontWeight = FontWeight.Bold); Text(user.email, style = MaterialTheme.typography.bodySmall)
+                            Text(user.name, fontWeight = FontWeight.Bold)
+                            Text(user.email, style = MaterialTheme.typography.bodySmall)
                             Text("Role: " + user.role + " • " + user.status.uppercase(),
                                 style = MaterialTheme.typography.bodySmall)
                         }
@@ -384,18 +445,21 @@ private fun UserManagement() {
                                     DropdownMenuItem(text = { Text("Approve account") }, onClick = {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("status", "approved")
+                                            .addOnFailureListener { error = it.localizedMessage ?: "Update failed" }
                                     })
                                 }
                                 if (user.status != "rejected") {
                                     DropdownMenuItem(text = { Text("Reject account") }, onClick = {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("status", "rejected")
+                                            .addOnFailureListener { error = it.localizedMessage ?: "Update failed" }
                                     })
                                 }
                                 listOf("student", "teacher", "admin").forEach { role ->
                                     DropdownMenuItem(text = { Text("Set role: " + role) }, onClick = {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("role", role)
+                                            .addOnFailureListener { error = it.localizedMessage ?: "Role update failed" }
                                     })
                                 }
                             }
@@ -405,4 +469,55 @@ private fun UserManagement() {
             }
         }
     }
+    if (showAddUser) {
+        AddUserDialog(
+            context = context,
+            onDismiss = { showAddUser = false },
+            onCreated = { showAddUser = false; error = "" }
+        )
+    }
+}
+
+@Composable
+private fun AddUserDialog(context: Context, onDismiss: () -> Unit, onCreated: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    var email by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
+    var role by remember { mutableStateOf("student") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Add new user") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                OutlinedTextField(name, { name = it }, label = { Text("Full name") }, singleLine = true)
+                OutlinedTextField(email, { email = it }, label = { Text("Email address") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
+                OutlinedTextField(password, { password = it }, label = { Text("Temporary password (min. 6 characters)") },
+                    visualTransformation = PasswordVisualTransformation(), singleLine = true)
+                Text("Account role", style = MaterialTheme.typography.labelLarge)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = role == "student", onClick = { role = "student" }, label = { Text("Student") })
+                    FilterChip(selected = role == "teacher", onClick = { role = "teacher" }, label = { Text("Teacher") })
+                }
+                Text("The new account will be approved automatically.", style = MaterialTheme.typography.bodySmall)
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && name.isNotBlank() && email.isNotBlank() && password.length >= 6,
+                onClick = {
+                    busy = true
+                    Repository.createUserAsAdmin(context, name, email, password, role) { result ->
+                        busy = false
+                        if (result == null) onCreated() else error = result
+                    }
+                }) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp)) else Text("Create account")
+            }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
+    )
 }
