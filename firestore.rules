@@ -5,53 +5,46 @@ service cloud.firestore {
     function myUserPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
     function hasUserProfile() { return signedIn() && exists(myUserPath()); }
     function myRole() { return hasUserProfile() ? get(myUserPath()).data.role : 'guest'; }
-    function isStaff() { return myRole() in ['admin', 'teacher']; }
-    function isAdmin() { return myRole() == 'admin'; }
+    function isApproved() { return hasUserProfile() && get(myUserPath()).data.status == 'approved'; }
+    function isStaff() { return isApproved() && myRole() in ['admin', 'teacher']; }
+    function isAdmin() { return isApproved() && myRole() == 'admin'; }
 
     match /users/{uid} {
-      allow create: if signedIn() && request.auth.uid == uid
-        && request.resource.data.uid == uid
-        && request.resource.data.role == 'student'
-        && request.resource.data.keys().hasOnly(['uid','email','name','role','createdAt']);
+      allow create: if signedIn() && request.auth.uid == uid && request.resource.data.uid == uid
+        && request.resource.data.role == 'student' && request.resource.data.status == 'pending'
+        && request.resource.data.keys().hasOnly(['uid','email','name','role','status','createdAt']);
       allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
       allow update, delete: if isAdmin();
     }
 
     match /classes/{id} {
-      allow read: if signedIn();
-      allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
-      allow update: if isStaff();
-      allow delete: if isStaff();
+      allow read: if isApproved();
+      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
+      allow update, delete: if isStaff();
     }
     match /materials/{id} {
-      allow read: if signedIn();
-      allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
+      allow read: if isApproved();
+      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
       allow update, delete: if isStaff();
     }
     match /assignments/{id} {
-      allow read: if signedIn();
-      allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['title','subject','description','dueDate','url','createdAt','createdBy']);
+      allow read: if isApproved();
+      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','dueDate','url','createdAt','createdBy']);
       allow update, delete: if isStaff();
     }
     match /notices/{id} {
-      allow read: if signedIn();
-      allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
+      allow read: if isApproved();
+      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
       allow update, delete: if isStaff();
     }
     match /messages/{id} {
-      allow read: if signedIn();
-      allow create: if signedIn()
-        && request.resource.data.uid == request.auth.uid
-        && request.resource.data.text is string
-        && request.resource.data.text.size() > 0
+      allow read: if isApproved();
+      allow create: if isApproved() && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string && request.resource.data.text.size() > 0
         && request.resource.data.text.size() <= 1000
         && request.resource.data.keys().hasOnly(['uid','name','text','createdAt']);
       allow update: if false;
-      allow delete: if signedIn() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if isApproved() && (resource.data.uid == request.auth.uid || isAdmin());
     }
   }
 }
