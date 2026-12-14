@@ -76,7 +76,7 @@ A responsive Firebase-powered learning portal. The front end is a static HTML ap
 
 ## Important security / product notes
 - The first Admin is bootstrapped manually in Firebase Console because a public sign-up form must never allow a visitor to choose Admin.
-- Role changes are intentionally not exposed as a client-side self-service feature. Use Firebase Console to promote/demote users.
+- Role changes are available only to Admins in the User Management page. The first Admin must be bootstrapped manually in Firebase Console.
 - The app links to Google Classroom or external resources; it does not upload files. Firebase Storage is not used.
 - Community chat currently provides authenticated text messages. It is not a private one-to-one messaging system.
 - This repository contains a static client. Never commit private service-account credentials, passwords, or API secrets.
