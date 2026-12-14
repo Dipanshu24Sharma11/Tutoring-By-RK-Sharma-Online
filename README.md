@@ -1,82 +1,44 @@
-# Tutoring By R K Sharma — Online Learning Portal
+# Tutoring By R K Sharma — Native Android
 
-A responsive Firebase-powered learning portal. The front end is a static HTML app using Firebase Web SDK (Email/Password Auth + Cloud Firestore). It does **not** use Firebase Storage or Google sign-in.
+Native Android application built with **Kotlin, Jetpack Compose, Firebase Authentication and Cloud Firestore**. The Android package is `com.tutoringbyrksharma.online`.
 
-## Included
-- Email/password registration and sign-in
-- Student registration by default; secure staff roles
-- Classes with Google Classroom URLs
-- Study materials with external resource URLs (no file upload/storage)
-- Assignments, due dates and links
-- Notices
-- Authenticated community chat
-- Teacher/Admin publishing controls
-- Responsive layout and dark mode
+## Features in this initial native build
+- Email/password registration and sign-in only (no Google Sign-In).
+- New accounts are created as Student.
+- Admin, Teacher and Student role model.
+- Firestore-backed Classes, Materials, Assignments and Notices.
+- Shared real-time community text chat.
+- Admin user-role management.
+- Light/dark theme toggle.
+- External resource URL fields; no Firebase Storage or file uploads.
 
-## 1. Create / open your Firebase project
-1. Open https://console.firebase.google.com/ and select your project.
-2. Click the gear beside Project Overview → **Project settings** → **General**.
-3. Under **Your apps**, add a **Web app** (</>) if one does not exist. Register it with a nickname such as `Tutoring By R K Sharma`. Firebase Hosting is optional at this stage.
-4. Copy the Firebase web configuration object.
+## Firebase setup you must complete
+1. Open Firebase Console and select/create your project.
+2. In Project settings → Your apps, add an **Android app**.
+3. Set Android package name exactly to `com.tutoringbyrksharma.online`.
+4. Download `google-services.json` and put it at **`app/google-services.json`** in this repository (inside the app folder, not the repository root).
+5. In Authentication → Sign-in method, enable **Email/Password**. Keep Google disabled.
+6. Create a Cloud Firestore database.
+7. Publish the rules from `firestore.rules` using Firestore → Rules.
+8. Build again from GitHub Actions after adding the real Firebase config.
 
-## 2. Add the Firebase web config
-1. Open `index.html` in this repository.
-2. Find `const firebaseConfig={apiKey:"YOUR_API_KEY"...}`.
-3. Replace all placeholder values with the values from Firebase Project settings → Your apps → SDK setup and configuration → Config.
-4. Commit the change. These web-app config values identify your Firebase project; **never put service-account JSON, private keys, or Admin SDK credentials in this file**.
+**Important:** The GitHub Actions workflow can produce a compile-test APK/AAB before you add the real Firebase file by creating a temporary build-only config during CI. That temporary config is not a working Firebase project. The app will not authenticate or sync until your real `app/google-services.json` is added and a new build is completed.
 
-## 3. Enable Email/Password sign-in only
-1. Firebase Console → **Build → Authentication → Get started**.
-2. Open **Sign-in method**.
-3. Enable **Email/Password** and save.
-4. Leave Google sign-in disabled if you only want email/password.
-5. In Authentication → Settings → Authorized domains, ensure your hosting domain is listed.
+## Bootstrap the first Admin
+1. Install the app and create an account using your email.
+2. Firebase Console → Authentication → Users: copy that account's UID.
+3. Firestore → Data → `users` collection → open document with that exact UID.
+4. Change its `role` field from `student` to `admin`.
+5. Sign out and sign in again. Admin user management and publishing controls will be available.
+6. Admin can change other accounts to `teacher` or `student`.
 
-## 4. Create Firestore and publish the rules
-1. Firebase Console → **Build → Firestore Database → Create database**.
-2. Choose a location close to your users. Start in production mode.
-3. Open the **Rules** tab, copy the complete contents of `firestore.rules` from this repository, paste them and click **Publish**.
-4. Collections are created automatically when the first account/content/message is written: `users`, `classes`, `materials`, `assignments`, `notices`, `messages`.
+Never let public registration choose an Admin role. Do not commit service-account JSON, private keys, keystores, or passwords.
 
-## 5. Create the first Admin safely
-1. Open the deployed website and register using your own email. New registrations are always Students.
-2. Firebase Console → Authentication → Users. Find your account and copy its **User UID**.
-3. Firestore Database → Data → start collection `users` if it does not exist; create a document whose document ID is exactly your User UID.
-4. Add fields:
-   - `uid` (string): your exact User UID
-   - `email` (string): your account email
-   - `name` (string): your name
-   - `role` (string): `admin`
-5. If your user document already exists, edit its `role` field from `student` to `admin`.
-6. Sign out and sign back in. Your Admin publishing controls will appear.
-7. To make a Teacher, open that person's `users/{UID}` document and change `role` to `teacher`. Use only trusted accounts. Students cannot promote themselves; only Admin can change roles through the app's security rules / Firebase Console.
+## Build and download
+- Open the repository's **Actions** tab.
+- Select **Native Android Build** and run it with **Run workflow**, or push a change to the native app files.
+- Open the completed run and download artifact **tutoring-by-rk-sharma-native-android**.
+- The artifact contains a debug APK and a release AAB. The release AAB produced by this workflow is **unsigned**; configure protected signing secrets before Play Store publishing.
 
-## 6. Deploy the site
-
-### Option A — GitHub Pages
-1. GitHub repository → **Settings → Pages**.
-2. Under Build and deployment, select **Deploy from a branch**.
-3. Select branch `main`, folder `/ (root)`, then Save.
-4. Wait for the Pages URL to appear. Add that exact hostname in Firebase Authentication → Settings → Authorized domains.
-5. Open the Pages URL and test registration/login.
-
-### Option B — Firebase Hosting
-1. Install Node.js, then install Firebase CLI: `npm install -g firebase-tools`.
-2. In a terminal, clone this repository and enter its folder.
-3. Run `firebase login`.
-4. Run `firebase use --add` and select the Firebase project.
-5. Run `firebase deploy --only hosting,firestore:rules`.
-6. Add the Hosting domain (usually `PROJECT_ID.web.app`) to Authentication → Authorized domains if it is not already present.
-
-## 7. Test the roles and features
-- Register a Student: can sign in, read published learning content and send chat messages.
-- Promote a second test account to Teacher: can publish classes, materials, assignments and notices.
-- Admin: same publishing access, and can manage user roles from Firebase Console.
-- Check a signed-out browser: protected content/chat should not be accessible.
-
-## Important security / product notes
-- The first Admin is bootstrapped manually in Firebase Console because a public sign-up form must never allow a visitor to choose Admin.
-- Role changes are available only to Admins in the User Management page. The first Admin must be bootstrapped manually in Firebase Console.
-- The app links to Google Classroom or external resources; it does not upload files. Firebase Storage is not used.
-- Community chat currently provides authenticated text messages. It is not a private one-to-one messaging system.
-- This repository contains a static client. Never commit private service-account credentials, passwords, or API secrets.
+## Current scope
+This is the initial native migration baseline. Community chat is a shared room, not private one-to-one chat. Content uses external URLs and text metadata; file uploads and Firebase Storage are intentionally not included. Test Firebase rules, role permissions and all screens with separate Student, Teacher and Admin test accounts before distributing broadly.
