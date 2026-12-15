@@ -1171,11 +1171,15 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
                         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
                             Text(meeting.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             if (meeting.description.isNotBlank()) Text(meeting.description)
+                            meeting.scheduledAt?.let { scheduled ->
+                                Text("Scheduled: " + SimpleDateFormat("EEE, d MMM • hh:mm a", Locale.getDefault()).format(scheduled),
+                                    style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
+                            }
                             Text(
                                 when {
                                     expired -> "Expired"
                                     meeting.teacherJoined -> "Teacher has joined • Meeting is open"
-                                    else -> "Waiting for teacher to start"
+                                    else -> "Scheduled • Waiting for teacher to start"
                                 },
                                 color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelMedium
@@ -1210,9 +1214,8 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
         }
     }
     if (showCreate) {
-        CreateMeetingDialog(profile, batches, onDismiss = { showCreate = false }) { meeting ->
+        CreateMeetingDialog(profile, batches, onDismiss = { showCreate = false }) {
             showCreate = false
-            onJoin(meeting, true)
         }
     }
 }
