@@ -1,0 +1,59 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() { return request.auth != null; }
+    function profile() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+    }
+    function approved() {
+      return signedIn()
+        && profile().approved == true
+        && profile().status == 'approved';
+    }
+    function admin() { return approved() && profile().role == 'admin'; }
+    function batchDoc(batchId) {
+      return firestore.get(/databases/(default)/documents/batches/$(batchId)).data;
+    }
+    function canReadBatch(batchId) {
+      return approved() && (
+        admin()
+        || (profile().batchIds is list && batchId in profile().batchIds)
+        || (profile().role == 'teacher' && request.auth.uid in batchDoc(batchId).teacherIds)
+      );
+    }
+    function canManageBatch(batchId) {
+      return approved() && (
+        admin()
+        || (profile().role == 'teacher' && request.auth.uid in batchDoc(batchId).teacherIds)
+      );
+    }
+    match /roomBoards/{batchId}/{meetingId}/{fileName} {
+      allow read: if canReadBatch(batchId);
+      allow write: if canManageBatch(batchId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+    match /roomAttachments/{batchId}/{meetingId}/{fileName} {
+      allow read: if canReadBatch(batchId);
+      allow write: if canManageBatch(batchId)
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('(image/.*|application/pdf|text/.*|application/octet-stream|application/vnd\\..*)');
+    }
+    match /batchChats/{batchId}/{uid}/{fileName} {
+      allow read: if canReadBatch(batchId);
+      allow write: if approved() && request.auth.uid == uid
+        && canReadBatch(batchId)
+        && request.resource.size > 0
+        && request.resource.size <= 10 * 1024 * 1024
+        && request.resource.contentType.matches('(image/jpeg|image/png|image/webp|application/pdf)');
+    }
+    match /learningFiles/{batchId}/{collection}/{fileName} {
+      allow read: if canReadBatch(batchId)
+        && collection in ['assignments','tests','materials','recordings'];
+      allow write: if canManageBatch(batchId)
+        && collection in ['assignments','tests','materials','recordings']
+        && request.resource.size < 10 * 1024 * 1024
+        && request.resource.contentType.matches('(image/.*|video/.*|application/pdf|text/.*|application/vnd\\..*)');
+    }
+  }
+}
