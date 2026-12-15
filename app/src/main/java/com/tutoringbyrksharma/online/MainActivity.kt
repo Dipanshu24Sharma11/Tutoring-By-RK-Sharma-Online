@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending")
+private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList())
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 
@@ -48,8 +48,13 @@ private object Repository {
     fun getProfile(uid: String, done: (Profile?, String?) -> Unit) {
         db.collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
-                if (doc.exists()) done(Profile(uid, doc.getString("name") ?: "Student",
-                    doc.getString("email") ?: "", doc.getString("role") ?: "student", doc.getString("status") ?: "pending"), null)
+                if (doc.exists()) {
+                    val approved = doc.getBoolean("approved") == true || doc.getString("status") == "approved"
+                    val status = if (approved) "approved" else (doc.getString("status") ?: "pending")
+                    done(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
+                        doc.getString("role") ?: "student", status,
+                        (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()), null)
+                }
                 else done(null, "User profile not found. Ask your administrator for help.")
             }.addOnFailureListener { done(null, it.localizedMessage) }
     }
@@ -63,8 +68,9 @@ private object Repository {
         auth.createUserWithEmailAndPassword(email.trim(), password)
             .addOnSuccessListener { result ->
                 val uid = result.user!!.uid
-                val data = mapOf("uid" to uid, "name" to name.trim(), "email" to email.trim(),
-                    "role" to "student", "status" to "pending", "createdAt" to FieldValue.serverTimestamp())
+                val data = mapOf("name" to name.trim(), "email" to email.trim(),
+                    "role" to "student", "approved" to false, "status" to "pending",
+                    "batchIds" to emptyList<String>(), "createdAt" to FieldValue.serverTimestamp())
                 db.collection("users").document(uid).set(data)
                     .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
             }.addOnFailureListener { done(it.localizedMessage) }
@@ -85,26 +91,22 @@ private object Repository {
                     done("Account was created but its user ID was unavailable.")
                     return@addOnSuccessListener
                 }
+                // Write the new profile through the currently signed-in admin session.
+                // The secondary Auth instance is used only to create the Authentication account.
                 val profileData = mapOf(
-                    "uid" to uid,
                     "name" to name.trim(),
                     "email" to email.trim(),
-                    "role" to "student",
-                    "status" to "pending",
+                    "role" to requestedRole,
+                    "approved" to true,
+                    "status" to "approved",
+                    "batchIds" to emptyList<String>(),
+                    "createdBy" to (auth.currentUser?.uid ?: ""),
                     "createdAt" to FieldValue.serverTimestamp()
                 )
-                secondaryDb.collection("users").document(uid).set(profileData)
+                db.collection("users").document(uid).set(profileData)
                     .addOnSuccessListener {
-                        db.collection("users").document(uid).update(
-                            mapOf("role" to requestedRole, "status" to "approved")
-                        ).addOnSuccessListener {
-                            secondaryAuth.signOut()
-                            done(null)
-                        }.addOnFailureListener { error ->
-                            secondaryAuth.signOut()
-                            done("Account created, but admin approval/role update failed: " +
-                                (error.localizedMessage ?: "Unknown error"))
-                        }
+                        secondaryAuth.signOut()
+                        done(null)
                     }.addOnFailureListener { error ->
                         secondaryAuth.currentUser?.delete()
                         secondaryAuth.signOut()
@@ -478,9 +480,13 @@ private fun UserManagement() {
     DisposableEffect(Unit) {
         val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load users"
-            else users = snapshot?.documents?.map { d -> Profile(d.id, d.getString("name") ?: "",
-                d.getString("email") ?: "", d.getString("role") ?: "student",
-                d.getString("status") ?: "pending") } ?: emptyList()
+            else users = snapshot?.documents?.map { d ->
+                val status = if (d.getBoolean("approved") == true || d.getString("status") == "approved") "approved"
+                    else (d.getString("status") ?: "pending")
+                Profile(d.id, d.getString("name") ?: "", d.getString("email") ?: "",
+                    d.getString("role") ?: "student", status,
+                    (d.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList())
+            } ?: emptyList()
         }
         onDispose { listener.remove() }
     }
@@ -514,14 +520,14 @@ private fun UserManagement() {
                                 if (user.status != "approved") {
                                     DropdownMenuItem(text = { Text("Approve account") }, onClick = {
                                         expanded = false
-                                        Repository.db.collection("users").document(user.uid).update("status", "approved")
+                                        Repository.db.collection("users").document(user.uid).update(mapOf("status" to "approved", "approved" to true))
                                             .addOnFailureListener { error = it.localizedMessage ?: "Update failed" }
                                     })
                                 }
                                 if (user.status != "rejected") {
                                     DropdownMenuItem(text = { Text("Reject account") }, onClick = {
                                         expanded = false
-                                        Repository.db.collection("users").document(user.uid).update("status", "rejected")
+                                        Repository.db.collection("users").document(user.uid).update(mapOf("status" to "rejected", "approved" to false))
                                             .addOnFailureListener { error = it.localizedMessage ?: "Update failed" }
                                     })
                                 }
