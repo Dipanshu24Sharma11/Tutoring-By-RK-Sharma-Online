@@ -81,7 +81,6 @@ class MainActivity : ComponentActivity() {
             .setConfigOverride("requireDisplayName", true)
             .setFeatureFlag("welcomepage.enabled", false)
             .build()
-        JitsiMeet.instantiateReactNative(this)
         JitsiMeetActivity.launch(this, options)
     }
 
