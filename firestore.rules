@@ -164,10 +164,17 @@ service cloud.firestore {
         && request.resource.data.studentId == request.auth.uid
         && request.resource.data.batchId is string
         && hasBatch(request.resource.data.batchId);
-      allow update: if collection == 'submissions' && approved()
-        && resource.data.studentId == request.auth.uid
-        && request.resource.data.studentId == resource.data.studentId
-        && request.resource.data.batchId == resource.data.batchId;
+      allow update: if collection == 'submissions' && approved() && (
+        (resource.data.studentId == request.auth.uid
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.batchId == resource.data.batchId
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['answer','updatedAt']))
+        || ((admin() || assignedTeacher(resource.data.batchId))
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.batchId == resource.data.batchId
+          && request.resource.data.reviewedBy == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','feedback','reviewedBy','updatedAt']))
+      );
       allow delete: if collection == 'submissions' && admin();
 
 
