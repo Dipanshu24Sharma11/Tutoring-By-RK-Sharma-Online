@@ -23,7 +23,6 @@ import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
@@ -83,7 +82,6 @@ private object Repository {
         val secondaryApp = FirebaseApp.getApps(context).firstOrNull { it.name == "AdminUserCreation" }
             ?: FirebaseApp.initializeApp(context, FirebaseApp.getInstance().options, "AdminUserCreation")!!
         val secondaryAuth = FirebaseAuth.getInstance(secondaryApp)
-        val secondaryDb = FirebaseFirestore.getInstance(secondaryApp)
 
         secondaryAuth.createUserWithEmailAndPassword(email.trim(), password)
             .addOnSuccessListener { result ->
@@ -302,7 +300,7 @@ private fun AuthScreen(
 private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Notices", "Community") +
+    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Community", "Attendance") +
         if (profile.role == "admin") listOf("Users") else emptyList()
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(
@@ -314,7 +312,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             IconButton(onClick = logout) { Icon(Icons.Default.Logout, "Sign out") }
         }) },
         floatingActionButton = {
-            if (staff && page in listOf("Classes", "Materials", "Assignments", "Notices"))
+            if (staff && page in listOf("Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices"))
                 FloatingActionButton(onClick = { publishDialog = true }) { Icon(Icons.Default.Add, "Add") }
         }
     ) { padding ->
@@ -326,6 +324,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Home" -> Dashboard(profile) { destination -> page = destination }
                 "Batches" -> BatchScreen(profile)
                 "Community" -> CommunityScreen(profile)
+                "Attendance" -> AttendanceScreen(profile)
                 "Users" -> UserManagement()
                 else -> FeedScreen(page, profile)
             }
@@ -340,6 +339,10 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
         add(Triple("Classes", Icons.Default.School, "Your class schedule and lessons"))
         add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
         add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
+        add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
+        add(Triple("Meetings", Icons.Default.VideoCall, "Online class schedules"))
+        add(Triple("Batches", Icons.Default.Groups, "Your assigned learning groups"))
+        add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance records"))
         add(Triple("Notices", Icons.Default.Notifications, "Latest classroom updates"))
         add(Triple("Community", Icons.Default.Forum, "Talk with your learning community"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
@@ -498,7 +501,7 @@ private fun BatchScreen(profile: Profile) {
 
 @Composable
 private fun FeedScreen(page: String, profile: Profile) {
-    val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; else -> "notices" }
+    val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; "Tests" -> "tests"; "Meetings" -> "meetings"; else -> "notices" }
     var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     DisposableEffect(collection) {
@@ -540,7 +543,7 @@ private fun PublishDialog(page: String, profile: Profile, dismiss: () -> Unit) {
         }, { error = it })
         onDispose { listener.remove() }
     }
-    val collection = when (page) { "classes" -> "classes"; "materials" -> "materials"; "assignments" -> "assignments"; else -> "notices" }
+    val collection = when (page) { "classes" -> "classes"; "materials" -> "materials"; "assignments" -> "assignments"; "tests" -> "tests"; "meetings" -> "meetings"; else -> "notices" }
     AlertDialog(onDismissRequest = dismiss, title = { Text("Publish " + collection) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text("Batch", style = MaterialTheme.typography.labelLarge)
