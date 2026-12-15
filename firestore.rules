@@ -164,7 +164,8 @@ service cloud.firestore {
       // Batch-scoped learning content. Documents must carry a batchId.
       allow read: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings']
         && resource.data.batchId is string
-        && canReadBatch(resource.data.batchId);
+        && canReadBatch(resource.data.batchId)
+        && (collection != 'meetings' || resource.data.teacherJoined == true || staffForBatch(resource.data.batchId));
       allow read: if collection == 'submissions' && approved()
         && (admin() || assignedTeacher(resource.data.batchId) || resource.data.studentId == request.auth.uid);
       allow create: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings','attendance']
