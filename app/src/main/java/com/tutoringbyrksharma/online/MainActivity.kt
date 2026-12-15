@@ -41,6 +41,7 @@ private data class Profile(val uid: String, val name: String, val email: String,
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 private data class BatchItem(val id: String, val name: String, val course: String)
+private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
 
 private object Repository {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -130,6 +131,70 @@ private object Repository {
                 BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "")
             } ?: emptyList())
         }
+    }
+
+    fun loadBatchStudents(batchId: String, done: (List<Profile>, String?) -> Unit) {
+        db.collection("batches").document(batchId).get()
+            .addOnSuccessListener { batch ->
+                val ids = (batch.get("studentIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                if (ids.isEmpty()) {
+                    done(emptyList(), null)
+                } else {
+                    val profiles = mutableListOf<Profile>()
+                    var remaining = ids.size
+                    var firstError: String? = null
+                    ids.forEach { uid ->
+                        db.collection("users").document(uid).get()
+                            .addOnSuccessListener { doc ->
+                                if (doc.exists()) profiles.add(Profile(
+                                    uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
+                                    doc.getString("role") ?: "student", doc.getString("status") ?: "pending",
+                                    (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                                ))
+                                remaining--
+                                if (remaining == 0) done(profiles.sortedBy { it.name.lowercase() }, firstError)
+                            }.addOnFailureListener { error ->
+                                if (firstError == null) firstError = error.localizedMessage
+                                remaining--
+                                if (remaining == 0) done(profiles.sortedBy { it.name.lowercase() }, firstError)
+                            }
+                    }
+                }
+            }.addOnFailureListener { done(emptyList(), it.localizedMessage) }
+    }
+
+    fun observeAttendance(batchId: String, date: String, done: (Map<String, String>) -> Unit,
+                         fail: (String) -> Unit): ListenerRegistration {
+        val sessionId = "${batchId}_${date}"
+        return db.collection("attendance").document(sessionId).collection("students")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Unable to load attendance")
+                else done(snapshot?.documents?.associate { it.id to (it.getString("status") ?: "") } ?: emptyMap())
+            }
+    }
+
+    fun markAttendance(profile: Profile, batchId: String, date: String, studentUid: String,
+                        status: String, done: (String?) -> Unit) {
+        val sessionId = "${batchId}_${date}"
+        val row = mapOf("batchId" to batchId, "date" to date, "studentId" to studentUid,
+            "status" to status, "markedBy" to profile.uid, "updatedAt" to FieldValue.serverTimestamp())
+        val write = db.batch()
+        write.set(db.collection("attendance").document(sessionId).collection("students").document(studentUid), row)
+        write.set(db.collection("users").document(studentUid).collection("attendance").document(sessionId), row)
+        write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun observeStudentAttendance(uid: String, done: (List<AttendanceItem>) -> Unit,
+                                 fail: (String) -> Unit): ListenerRegistration {
+        return db.collection("users").document(uid).collection("attendance")
+            .orderBy("updatedAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Unable to load attendance history")
+                else done(snapshot?.documents?.map { d ->
+                    AttendanceItem(d.id, d.getString("batchId") ?: "", d.getString("date") ?: "",
+                        d.getString("status") ?: "")
+                } ?: emptyList())
+            }
     }
 
     fun assignUserToBatch(user: Profile, batch: BatchItem, done: (String?) -> Unit) {
@@ -496,6 +561,118 @@ private fun BatchScreen(profile: Profile) {
             },
             dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } }
         )
+    }
+}
+
+@Composable
+private fun AttendanceScreen(profile: Profile) {
+    val today = remember { SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(java.util.Date()) }
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
+    var batchMenu by remember { mutableStateOf(false) }
+    var students by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var attendance by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var history by remember { mutableStateOf<List<AttendanceItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var savingUid by remember { mutableStateOf("") }
+
+    DisposableEffect(profile.uid) {
+        val batchListener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isBlank()) selectedBatchId = loaded.firstOrNull()?.id ?: ""
+        }, { error = it })
+        val historyListener = if (profile.role == "student") Repository.observeStudentAttendance(profile.uid,
+            { history = it }, { error = it }) else null
+        onDispose { batchListener.remove(); historyListener?.remove() }
+    }
+
+    if (profile.role != "student") {
+        DisposableEffect(selectedBatchId, today) {
+            if (selectedBatchId.isBlank()) {
+                students = emptyList()
+                attendance = emptyMap()
+                onDispose { }
+            } else {
+                Repository.loadBatchStudents(selectedBatchId) { loaded, loadError ->
+                    students = loaded
+                    if (loadError != null) error = loadError
+                }
+                val listener = Repository.observeAttendance(selectedBatchId, today,
+                    { attendance = it }, { error = it })
+                onDispose { listener.remove() }
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Text("Attendance", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        Text(if (profile.role == "student") "Your attendance history" else "Mark attendance • $today",
+            style = MaterialTheme.typography.bodySmall)
+        if (profile.role == "student") {
+            if (history.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text("No attendance records yet.")
+            } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(history) { item ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text(item.date, fontWeight = FontWeight.Bold)
+                                Text(item.batchId, style = MaterialTheme.typography.bodySmall)
+                            }
+                            AssistChip(onClick = {}, label = { Text(item.status) })
+                        }
+                    }
+                }
+            }
+        } else {
+            Box {
+                OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+                }
+                DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                            selectedBatchId = batch.id
+                            batchMenu = false
+                        })
+                    }
+                }
+            }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            if (students.isEmpty()) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Text("No students found in this batch.")
+                }
+            } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(students) { student ->
+                    val status = attendance[student.uid] ?: "Not marked"
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(student.name, fontWeight = FontWeight.Bold)
+                            Text(status, style = MaterialTheme.typography.bodySmall)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Button(enabled = savingUid != student.uid && status != "Present",
+                                    onClick = {
+                                        savingUid = student.uid
+                                        Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Present") {
+                                            savingUid = ""
+                                            if (it != null) error = it
+                                        }
+                                    }) { Text("Present") }
+                                OutlinedButton(enabled = savingUid != student.uid && status != "Absent",
+                                    onClick = {
+                                        savingUid = student.uid
+                                        Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Absent") {
+                                            savingUid = ""
+                                            if (it != null) error = it
+                                        }
+                                    }) { Text("Absent") }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
