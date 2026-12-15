@@ -215,10 +215,9 @@ private object Repository {
         )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
-    fun observeFeed(collection: String, profile: Profile, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
-        val base = db.collection(collection)
-        val query = if (profile.role == "admin") base
-            else if (profile.batchIds.isNotEmpty()) base.whereIn("batchId", profile.batchIds.take(30))
+    fun observeFeed(collection: String, profile: Profile, batchId: String, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        val query = if (profile.role == "admin" && batchId.isBlank()) db.collection(collection)
+            else if (batchId.isNotBlank()) db.collection(collection).whereEqualTo("batchId", batchId)
             else null
         if (query == null) {
             done(emptyList())
@@ -284,14 +283,15 @@ private object Repository {
         )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
-    fun sendMessage(profile: Profile, message: String, done: (String?) -> Unit) {
-        db.collection("messages").add(mapOf("uid" to profile.uid, "name" to profile.name,
-            "text" to message.trim(), "createdAt" to FieldValue.serverTimestamp()))
+    fun sendMessage(profile: Profile, batchId: String, message: String, done: (String?) -> Unit) {
+        db.collection("batchChats").add(mapOf("batchId" to batchId, "uid" to profile.uid,
+            "name" to profile.name, "text" to message.trim(), "createdAt" to FieldValue.serverTimestamp()))
             .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
-    fun observeChat(done: (List<ChatItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
-        return db.collection("messages").orderBy("createdAt", Query.Direction.ASCENDING).limit(150)
+    fun observeChat(batchId: String, done: (List<ChatItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        return db.collection("batchChats").whereEqualTo("batchId", batchId)
+            .orderBy("createdAt", Query.Direction.ASCENDING).limit(150)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Chat unavailable")
                 else done(snapshot?.documents?.map { d ->
@@ -301,6 +301,19 @@ private object Repository {
                     ChatItem(d.id, d.getString("name") ?: "Member", d.getString("text") ?: "", time)
                 } ?: emptyList())
             }
+    }
+
+    fun setUserBatches(user: Profile, selectedBatchIds: Set<String>, done: (String?) -> Unit) {
+        val field = if (user.role == "teacher") "teacherIds" else "studentIds"
+        val write = db.batch()
+        write.update(db.collection("users").document(user.uid), "batchIds", selectedBatchIds.toList())
+        (user.batchIds.toSet() - selectedBatchIds).forEach { id ->
+            write.update(db.collection("batches").document(id), field, FieldValue.arrayRemove(user.uid))
+        }
+        (selectedBatchIds - user.batchIds.toSet()).forEach { id ->
+            write.update(db.collection("batches").document(id), field, FieldValue.arrayUnion(user.uid))
+        }
+        write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 }
 
@@ -724,24 +737,63 @@ private fun AttendanceScreen(profile: Profile) {
 @Composable
 private fun FeedScreen(page: String, profile: Profile) {
     val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; "Tests" -> "tests"; "Meetings" -> "meetings"; else -> "notices" }
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
     var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var submitting by remember { mutableStateOf<FeedItem?>(null) }
-    DisposableEffect(collection, profile.uid) {
-        val listener = Repository.observeFeed(collection, profile, { entries = it }, { error = it })
+    DisposableEffect(profile.uid, profile.role) {
+        val listener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
+                selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            }
+        }, { error = it })
         onDispose { listener.remove() }
     }
-    when {
-        error.isNotBlank() -> Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.error)
-        entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No " + page.lowercase() + " published yet.") }
-        else -> LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(entries) { item ->
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp)) {
-                        Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                        Text(item.description)
-                        if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
-                        if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
+    DisposableEffect(collection, profile.uid, selectedBatchId) {
+        if (profile.role == "admin" && selectedBatchId.isBlank()) {
+            val listener = Repository.observeFeed(collection, profile, "", { entries = it }, { error = it })
+            onDispose { listener.remove() }
+        } else if (selectedBatchId.isNotBlank()) {
+            val listener = Repository.observeFeed(collection, profile, selectedBatchId, { entries = it }, { error = it })
+            onDispose { listener.remove() }
+        } else {
+            entries = emptyList()
+            onDispose { }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        if (batches.isNotEmpty()) {
+            var expanded by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
+                OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+                }
+                DropdownMenu(expanded, { expanded = false }) {
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                            selectedBatchId = batch.id
+                            expanded = false
+                        })
+                    }
+                }
+            }
+        } else if (profile.role != "admin") {
+            Text("No batch is assigned to this account.", Modifier.padding(16.dp))
+        }
+        when {
+            error.isNotBlank() -> Text(error, Modifier.padding(18.dp), color = MaterialTheme.colorScheme.error)
+            entries.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { Text("No " + page.lowercase() + " published for this batch yet.") }
+            else -> LazyColumn(Modifier.weight(1f).fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(entries) { item ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text(item.description)
+                            if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
+                            if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
+                        }
                     }
                 }
             }
@@ -889,33 +941,71 @@ private fun PublishDialog(page: String, profile: Profile, dismiss: () -> Unit) {
 
 @Composable
 private fun CommunityScreen(profile: Profile) {
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
     var messages by remember { mutableStateOf<List<ChatItem>>(emptyList()) }
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
-    DisposableEffect(Unit) {
-        val listener = Repository.observeChat({ messages = it }, { error = it })
+    var batchMenu by remember { mutableStateOf(false) }
+    DisposableEffect(profile.uid, profile.role) {
+        val listener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) selectedBatchId = loaded.firstOrNull()?.id ?: ""
+        }, { error = it })
         onDispose { listener.remove() }
+    }
+    DisposableEffect(selectedBatchId) {
+        if (selectedBatchId.isBlank()) {
+            messages = emptyList()
+            onDispose { }
+        } else {
+            val listener = Repository.observeChat(selectedBatchId, { messages = it }, { error = it })
+            onDispose { listener.remove() }
+        }
     }
     Column(Modifier.fillMaxSize().padding(12.dp)) {
         Text("Community Chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Messages are visible to signed-in app members.", style = MaterialTheme.typography.labelSmall)
-        LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-            items(messages) { message ->
-                Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text(message.name + " • " + message.time, fontWeight = FontWeight.Bold)
-                        Text(message.message)
-                    }
+        Text("Choose a batch to open its private chat.", style = MaterialTheme.typography.labelSmall)
+        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = batches.isNotEmpty()) {
+                Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+            }
+            DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                batches.forEach { batch ->
+                    DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                        selectedBatchId = batch.id
+                        messages = emptyList()
+                        error = ""
+                        batchMenu = false
+                    })
                 }
             }
         }
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message") }, maxLines = 3)
-            IconButton(enabled = draft.isNotBlank(), onClick = {
-                val value = draft; draft = ""
-                Repository.sendMessage(profile, value) { error = it ?: "" }
-            }) { Icon(Icons.Default.Send, "Send") }
+        if (selectedBatchId.isBlank()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("No assigned batch is available for chat.")
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(messages) { message ->
+                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text(message.name + " • " + message.time, fontWeight = FontWeight.Bold)
+                            Text(message.message)
+                        }
+                    }
+                }
+            }
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message") }, maxLines = 3)
+                IconButton(enabled = draft.isNotBlank(), onClick = {
+                    val value = draft
+                    Repository.sendMessage(profile, selectedBatchId, value) { result ->
+                        if (result == null) draft = "" else error = result
+                    }
+                }) { Icon(Icons.Default.Send, "Send") }
+            }
         }
     }
 }
@@ -1004,24 +1094,41 @@ private fun UserManagement() {
     }
     val targetUser = assigningUser
     if (targetUser != null) {
+        var selectedIds by remember(targetUser.uid) { mutableStateOf(targetUser.batchIds.toSet()) }
+        var saving by remember { mutableStateOf(false) }
         AlertDialog(
-            onDismissRequest = { assigningUser = null },
-            title = { Text("Assign batch to ${targetUser.name}") },
+            onDismissRequest = { if (!saving) assigningUser = null },
+            title = { Text("Assign multiple batches to ${targetUser.name}") },
             text = {
                 if (batches.isEmpty()) Text("Create a batch first.")
-                else Column {
+                else Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text("Select all batches this account should access.")
                     batches.forEach { batch ->
-                        TextButton(onClick = {
-                            Repository.assignUserToBatch(targetUser, batch) { result ->
-                                if (result == null) assigningUser = null else error = result
+                        Row(Modifier.fillMaxWidth().clickable {
+                            selectedIds = if (selectedIds.contains(batch.id)) selectedIds - batch.id else selectedIds + batch.id
+                        }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Checkbox(checked = selectedIds.contains(batch.id), onCheckedChange = { checked ->
+                                selectedIds = if (checked) selectedIds + batch.id else selectedIds - batch.id
+                            })
+                            Column {
+                                Text(batch.name, fontWeight = FontWeight.Medium)
+                                if (batch.course.isNotBlank()) Text(batch.course, style = MaterialTheme.typography.bodySmall)
                             }
-                        }, modifier = Modifier.fillMaxWidth()) {
-                            Text(batch.name + if (targetUser.batchIds.contains(batch.id)) " • Assigned" else "")
                         }
                     }
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
                 }
             },
-            confirmButton = { TextButton(onClick = { assigningUser = null }) { Text("Close") } }
+            confirmButton = {
+                TextButton(enabled = !saving, onClick = {
+                    saving = true
+                    Repository.setUserBatches(targetUser, selectedIds) { result ->
+                        saving = false
+                        if (result == null) assigningUser = null else error = result
+                    }
+                }) { Text(if (saving) "Saving…" else "Save assignments") }
+            },
+            dismissButton = { TextButton(enabled = !saving, onClick = { assigningUser = null }) { Text("Cancel") } }
         )
     }
     if (showAddUser) {
