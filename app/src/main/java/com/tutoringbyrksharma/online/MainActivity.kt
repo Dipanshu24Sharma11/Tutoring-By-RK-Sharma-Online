@@ -102,7 +102,8 @@ private data class MeetingItem(
     val batchId: String,
     val teacherJoined: Boolean,
     val expiresAt: Date?,
-    val status: String
+    val status: String,
+    val scheduledAt: Date? = null
 ) {
     fun isExpired(): Boolean = expiresAt?.time?.let { it <= System.currentTimeMillis() } ?: false
 }
@@ -308,7 +309,7 @@ private object Repository {
             .addOnFailureListener { done(it.localizedMessage) }
     }
 
-    fun createMeeting(profile: Profile, batchId: String, title: String, description: String,
+    fun createMeeting(profile: Profile, batchId: String, title: String, description: String, scheduledAt: Date,
                       done: (MeetingItem?, String?) -> Unit) {
         val ref = db.collection("meetings").document()
         val roomName = "RKS" + UUID.randomUUID().toString().replace("-", "").take(18)
@@ -322,19 +323,19 @@ private object Repository {
             "createdBy" to profile.uid,
             "hostUid" to profile.uid,
             "teacherJoined" to false,
-            "status" to "waiting",
+            "status" to "scheduled",
+            "scheduledAt" to Timestamp(scheduledAt),
             "createdAt" to FieldValue.serverTimestamp()
         )
         ref.set(data).addOnSuccessListener {
             done(MeetingItem(ref.id, title.trim(), description.trim(), roomName,
-                "https://meet.jit.si/$roomName", batchId, false, null, "waiting"), null)
+                "https://meet.jit.si/$roomName", batchId, false, null, "scheduled", scheduledAt), null)
         }.addOnFailureListener { done(null, it.localizedMessage ?: "Could not create meeting") }
     }
 
     fun observeMeetings(profile: Profile, batchId: String,
                         done: (List<MeetingItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
-        var query = db.collection("meetings").whereEqualTo("batchId", batchId)
-        if (profile.role == "student") query = query.whereEqualTo("teacherJoined", true)
+        val query = db.collection("meetings").whereEqualTo("batchId", batchId)
         return query.orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Unable to load meetings")
@@ -351,7 +352,8 @@ private object Repository {
                         d.getString("batchId") ?: "",
                         d.getBoolean("teacherJoined") == true,
                         d.getTimestamp("expiresAt")?.toDate(),
-                        d.getString("status") ?: "waiting"
+                        d.getString("status") ?: "scheduled",
+                        d.getTimestamp("scheduledAt")?.toDate()
                     )
                 } ?: emptyList())
             }
@@ -543,7 +545,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
     val tabs = if (profile.role == "admin")
         listOf("Home", "Batches", "Classes", "Materials", "Tests", "Meetings", "Notices", "Attendance", "Users")
     else
-        listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance")
+        listOf("Home", "Timetable", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance")
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(
         topBar = { TopAppBar(title = { Column {
@@ -564,6 +566,9 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             }
             when (page) {
                 "Home" -> Dashboard(profile) { destination -> page = destination }
+                "Timetable" -> TimetableScreen(profile) { meeting, asTeacher ->
+                    (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
+                }
                 "Batches" -> BatchScreen(profile)
                 "Community" -> CommunityScreen(profile)
                 "Submissions" -> SubmissionsScreen(profile)
@@ -586,7 +591,8 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
         add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
         if (profile.role != "admin") add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
         add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
-        add(Triple("Meetings", Icons.Default.VideoCall, "Online class schedules"))
+        add(Triple("Timetable", Icons.Default.CalendarMonth, "Scheduled classes and meeting times"))
+        add(Triple("Meetings", Icons.Default.VideoCall, "Join live Jitsi classes"))
         add(Triple("Batches", Icons.Default.Groups, "Your assigned learning groups"))
         add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance records"))
         add(Triple("Notices", Icons.Default.Notifications, "Latest classroom updates"))
@@ -926,6 +932,171 @@ private fun FeedScreen(page: String, profile: Profile) {
     if (selected != null) SubmissionDialog(profile, selected, { submitting = null }) { message -> error = message ?: "" }
 }
 
+
+@Composable
+private fun TimetableScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Unit) {
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var batchId by remember { mutableStateOf("") }
+    var meetings by remember { mutableStateOf<List<MeetingItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var monthOffset by remember { mutableIntStateOf(0) }
+    var selectedDay by remember { mutableIntStateOf(java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_MONTH)) }
+    val staff = profile.role == "admin" || profile.role == "teacher"
+    val month = remember(monthOffset) { java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.DAY_OF_MONTH, 1); add(java.util.Calendar.MONTH, monthOffset)
+    } }
+    val year = month.get(java.util.Calendar.YEAR)
+    val monthNum = month.get(java.util.Calendar.MONTH)
+    val monthName = SimpleDateFormat("MMMM yyyy", Locale.getDefault()).format(month.time)
+    val countDays = month.getActualMaximum(java.util.Calendar.DAY_OF_MONTH)
+    val offset = month.get(java.util.Calendar.DAY_OF_WEEK) - java.util.Calendar.SUNDAY
+    val cells: List<Int?> = (0 until offset).map { null } + (1..countDays).map { it }
+    val date = java.util.Calendar.getInstance().apply {
+        set(year, monthNum, selectedDay.coerceIn(1, countDays), 0, 0, 0)
+        set(java.util.Calendar.MILLISECOND, 0)
+    }.time
+    val dateKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(date)
+    val todayKey = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    DisposableEffect(profile.uid, profile.role) {
+        val l = Repository.observeBatches(profile, { list ->
+            batches = list
+            if (batchId.isBlank() || list.none { it.id == batchId }) batchId = list.firstOrNull()?.id ?: ""
+        }, { error = it })
+        onDispose { l.remove() }
+    }
+    DisposableEffect(batchId) {
+        if (batchId.isBlank()) { meetings = emptyList(); onDispose { } }
+        else {
+            val l = Repository.observeMeetings(profile, batchId, { meetings = it }, { error = it })
+            onDispose { l.remove() }
+        }
+    }
+    val marked = meetings.mapNotNull { it.scheduledAt?.let { d ->
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(d)
+    } }.toSet()
+    val todays = meetings.filter { it.scheduledAt?.let {
+        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(it) == dateKey
+    } ?: false }.sortedBy { it.scheduledAt }
+
+    LazyColumn(Modifier.fillMaxSize().padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)) {
+                Column(Modifier.padding(18.dp)) {
+                    Text("YOUR TIMETABLE", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelMedium)
+                    Text("Class Calendar", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+                    Text("See your scheduled classes, dates and start times.")
+                }
+            }
+        }
+        if (batches.isNotEmpty()) item {
+            var expanded by remember { mutableStateOf(false) }
+            Box {
+                OutlinedButton(onClick = { expanded = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(batches.firstOrNull { it.id == batchId }?.name ?: "Select batch")
+                    Spacer(Modifier.weight(1f)); Icon(Icons.Default.ExpandMore, null)
+                }
+                DropdownMenu(expanded, { expanded = false }) {
+                    batches.forEach { b -> DropdownMenuItem(text = { Text(b.name) }, onClick = { batchId = b.id; expanded = false }) }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth(), elevation = CardDefaults.cardElevation(3.dp)) {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = { monthOffset--; selectedDay = 1 }) { Icon(Icons.Default.ChevronLeft, "Previous month") }
+                        Text(monthName, Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        IconButton(onClick = { monthOffset++; selectedDay = 1 }) { Icon(Icons.Default.ChevronRight, "Next month") }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        listOf("Sun","Mon","Tue","Wed","Thu","Fri","Sat").forEach {
+                            Text(it.take(1), Modifier.weight(1f), textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    cells.chunked(7).forEach { week ->
+                        Row(Modifier.fillMaxWidth()) {
+                            week.forEach { day ->
+                                Box(Modifier.weight(1f).aspectRatio(1f).padding(2.dp), contentAlignment = Alignment.Center) {
+                                    if (day != null) {
+                                        val key = "%04d-%02d-%02d".format(Locale.US, year, monthNum + 1, day)
+                                        val selected = day == selectedDay
+                                        Surface(
+                                            Modifier.fillMaxSize().clickable { selectedDay = day },
+                                            shape = MaterialTheme.shapes.medium,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                                else if (key == todayKey) MaterialTheme.colorScheme.secondaryContainer
+                                                else MaterialTheme.colorScheme.surface
+                                        ) {
+                                            Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                                Text(day.toString(), fontWeight = if (selected || key == todayKey) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface)
+                                                if (key in marked) Surface(Modifier.size(5.dp), shape = MaterialTheme.shapes.small,
+                                                    color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.tertiary) {}
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(7 - week.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("• Scheduled class", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.tertiary)
+                        Spacer(Modifier.weight(1f))
+                        TextButton(onClick = {
+                            val c = java.util.Calendar.getInstance()
+                            monthOffset = 0; selectedDay = c.get(java.util.Calendar.DAY_OF_MONTH)
+                        }) { Text("Today") }
+                    }
+                }
+            }
+        }
+        item {
+            Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(date),
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(todays.size.toString() + " scheduled classes", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
+        if (batchId.isBlank()) item { Text("No batch assigned yet.") }
+        else if (todays.isEmpty()) item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.EventAvailable, null, Modifier.size(38.dp), tint = MaterialTheme.colorScheme.primary)
+                    Text("Nothing scheduled", fontWeight = FontWeight.Bold)
+                    Text("Classes scheduled for this date will appear here.", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        } else items(todays, key = { it.id }) { m ->
+            val expired = m.isExpired() || m.status == "ended" || m.status == "expired"
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer)) {
+                Row(Modifier.padding(14.dp), verticalAlignment = Alignment.Top) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.Schedule, null, tint = MaterialTheme.colorScheme.primary)
+                        Text(m.scheduledAt?.let { SimpleDateFormat("hh:mm a", Locale.getDefault()).format(it) } ?: "--:--",
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(14.dp))
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text(m.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        if (m.description.isNotBlank()) Text(m.description, style = MaterialTheme.typography.bodySmall)
+                        Text(if (expired) "Session ended" else if (m.teacherJoined) "Live now" else "Scheduled • Waiting for teacher",
+                            style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Button(onClick = { onJoin(m, staff) }, enabled = !expired && (staff || m.teacherJoined),
+                            modifier = Modifier.fillMaxWidth()) {
+                            Icon(Icons.Default.VideoCall, null); Spacer(Modifier.width(6.dp))
+                            Text(if (staff && !m.teacherJoined) "Start class" else "Join class")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Unit) {
     val staff = profile.role == "admin" || profile.role == "teacher"
@@ -1046,53 +1217,56 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
     }
 }
 
+
 @Composable
 private fun CreateMeetingDialog(
-    profile: Profile,
-    batches: List<BatchItem>,
-    onDismiss: () -> Unit,
-    onCreated: (MeetingItem) -> Unit
+    profile: Profile, batches: List<BatchItem>, onDismiss: () -> Unit, onCreated: (MeetingItem) -> Unit
 ) {
     var title by remember { mutableStateOf("Live Class") }
     var description by remember { mutableStateOf("") }
-    var selectedBatchId by remember { mutableStateOf(batches.firstOrNull()?.id ?: "") }
+    var batchId by remember { mutableStateOf(batches.firstOrNull()?.id ?: "") }
     var batchMenu by remember { mutableStateOf(false) }
+    var dateText by remember { mutableStateOf(SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())) }
+    var timeText by remember { mutableStateOf("18:00") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("Create Jitsi Meeting") },
+        title = { Text("Schedule a Jitsi class") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Box {
                     OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
-                        Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+                        Text(batches.firstOrNull { it.id == batchId }?.name ?: "Select batch")
                     }
-                    DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
-                        batches.forEach { batch ->
-                            DropdownMenuItem(text = { Text(batch.name) }, onClick = {
-                                selectedBatchId = batch.id
-                                batchMenu = false
-                            })
-                        }
+                    DropdownMenu(batchMenu, { batchMenu = false }) {
+                        batches.forEach { b -> DropdownMenuItem(text = { Text(b.name) }, onClick = { batchId = b.id; batchMenu = false }) }
                     }
                 }
-                OutlinedTextField(title, { title = it }, label = { Text("Meeting title") }, singleLine = true)
+                OutlinedTextField(title, { title = it }, label = { Text("Class / subject") }, singleLine = true)
                 OutlinedTextField(description, { description = it }, label = { Text("Description (optional)") }, minLines = 2)
-                Text("A unique Jitsi room will be created. The 80-minute timer starts after the teacher successfully joins.",
+                OutlinedTextField(dateText, { dateText = it }, label = { Text("Date (YYYY-MM-DD)") }, singleLine = true)
+                OutlinedTextField(timeText, { timeText = it }, label = { Text("Start time (24-hour HH:mm)") }, singleLine = true)
+                Text("Students in this batch will see the class on their Timetable and can join after the teacher starts it.",
                     style = MaterialTheme.typography.bodySmall)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             }
         },
         confirmButton = {
-            TextButton(enabled = !busy && title.isNotBlank() && selectedBatchId.isNotBlank(), onClick = {
-                busy = true
-                Repository.createMeeting(profile, selectedBatchId, title, description) { meeting, result ->
-                    busy = false
-                    if (meeting != null) onCreated(meeting) else error = result ?: "Could not create meeting."
+            TextButton(enabled = !busy && title.isNotBlank() && batchId.isNotBlank(), onClick = {
+                val scheduled = runCatching {
+                    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).apply { isLenient = false }.parse(dateText + " " + timeText)
+                }.getOrNull()
+                if (scheduled == null) error = "Enter a valid date and time."
+                else if (scheduled.before(Date())) error = "Choose a future date and time."
+                else {
+                    busy = true
+                    Repository.createMeeting(profile, batchId, title, description, scheduled) { meeting, result ->
+                        busy = false
+                        if (meeting != null) onCreated(meeting) else error = result ?: "Could not schedule class."
+                    }
                 }
-            }) { Text(if (busy) "Creating…" else "Create & Join") }
+            }) { Text(if (busy) "Scheduling…" else "Schedule class") }
         },
         dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
     )
