@@ -2,12 +2,10 @@ package com.tutoringbyrksharma.online
 
 import android.os.Bundle
 import android.content.Context
-import android.content.BroadcastReceiver
 import android.content.Intent
-import android.content.IntentFilter
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -31,62 +29,39 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.Timestamp
-import org.jitsi.meet.sdk.BroadcastEvent
-import org.jitsi.meet.sdk.JitsiMeet
-import org.jitsi.meet.sdk.JitsiMeetActivity
-import org.jitsi.meet.sdk.JitsiMeetConferenceOptions
-import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
 
 class MainActivity : ComponentActivity() {
-    private var pendingTeacherMeetingId: String? = null
-    private val jitsiReceiver = object : BroadcastReceiver() {
-        override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent == null) return
-            val event = BroadcastEvent(intent)
-            if (event.type == BroadcastEvent.Type.CONFERENCE_JOINED) {
-                val meetingId = pendingTeacherMeetingId ?: return
-                pendingTeacherMeetingId = null
-                val startedAt = Date()
-                val expiresAt = Date(startedAt.time + 80L * 60L * 1000L)
-                FirebaseFirestore.getInstance().collection("meetings").document(meetingId)
-                    .update(mapOf(
-                        "teacherJoined" to true,
-                        "startAt" to Timestamp(startedAt),
-                        "expiresAt" to Timestamp(expiresAt),
-                        "status" to "active"
-                    ))
-            }
-        }
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FirebaseApp.initializeApp(this)
-        LocalBroadcastManager.getInstance(this).registerReceiver(
-            jitsiReceiver,
-            IntentFilter(BroadcastEvent.Type.CONFERENCE_JOINED.action)
-        )
         setContent { TutoringApp() }
     }
 
     fun openJitsiMeeting(meetingId: String, roomName: String, asTeacher: Boolean) {
-        if (asTeacher) pendingTeacherMeetingId = meetingId
-        val options = JitsiMeetConferenceOptions.Builder()
-            .setServerURL(URL("https://meet.jit.si"))
-            .setRoom(roomName)
-            .setConfigOverride("requireDisplayName", true)
-            .setFeatureFlag("welcomepage.enabled", false)
-            .build()
-        JitsiMeetActivity.launch(this, options)
-    }
-
-    override fun onDestroy() {
-        LocalBroadcastManager.getInstance(this).unregisterReceiver(jitsiReceiver)
-        super.onDestroy()
+        val safeRoom = roomName.trim()
+        if (safeRoom.isEmpty()) return
+        val launchMeeting = {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://meet.jit.si/" + Uri.encode(safeRoom)))
+            startActivity(intent)
+        }
+        if (asTeacher) {
+            val startedAt = Date()
+            val expiresAt = Date(startedAt.time + 80L * 60L * 1000L)
+            FirebaseFirestore.getInstance().collection("meetings").document(meetingId)
+                .update(mapOf(
+                    "teacherJoined" to true,
+                    "startAt" to Timestamp(startedAt),
+                    "expiresAt" to Timestamp(expiresAt),
+                    "status" to "active"
+                ))
+                .addOnSuccessListener { launchMeeting() }
+        } else {
+            launchMeeting()
+        }
     }
 }
 
@@ -453,13 +428,21 @@ private fun TutoringApp() {
                     onLogin = { email, pass, done ->
                         Repository.signIn(email, pass) { error ->
                             if (error != null) done(error)
-                            else Repository.auth.currentUser?.uid?.let { Repository.getProfile(it) { p, e -> profile = p; done(e) } }
+                            else {
+                                val uid = Repository.auth.currentUser?.uid
+                                if (uid == null) done("Login succeeded but the user session was unavailable. Please try again.")
+                                else Repository.getProfile(uid) { p, e -> profile = p; done(e ?: if (p == null) "Could not load your account profile." else null) }
+                            }
                         }
                     },
                     onRegister = { name, email, pass, done ->
                         Repository.signUp(name, email, pass) { error ->
                             if (error != null) done(error)
-                            else Repository.auth.currentUser?.uid?.let { Repository.getProfile(it) { p, e -> profile = p; done(e) } }
+                            else {
+                                val uid = Repository.auth.currentUser?.uid
+                                if (uid == null) done("Account created but the user session was unavailable. Please sign in.")
+                                else Repository.getProfile(uid) { p, e -> profile = p; done(e ?: if (p == null) "Could not load your account profile." else null) }
+                            }
                         }
                     })
                 profile != null && profile!!.status != "approved" -> ApprovalPendingScreen(
