@@ -422,8 +422,10 @@ private fun AuthScreen(
 private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance") +
-        if (profile.role == "admin") listOf("Users") else emptyList()
+    val tabs = if (profile.role == "admin")
+        listOf("Home", "Batches", "Classes", "Materials", "Tests", "Meetings", "Notices", "Attendance", "Users")
+    else
+        listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance")
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(
         topBar = { TopAppBar(title = { Column {
@@ -461,13 +463,13 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
     val sections = buildList {
         add(Triple("Classes", Icons.Default.School, "Your class schedule and lessons"))
         add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
-        add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
+        if (profile.role != "admin") add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
         add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
         add(Triple("Meetings", Icons.Default.VideoCall, "Online class schedules"))
         add(Triple("Batches", Icons.Default.Groups, "Your assigned learning groups"))
         add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance records"))
         add(Triple("Notices", Icons.Default.Notifications, "Latest classroom updates"))
-        add(Triple("Community", Icons.Default.Forum, "Talk with your learning community"))
+        if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Talk with your learning community"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
     }
     LazyColumn(
@@ -537,7 +539,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        item {
+        if (profile.role != "admin") item {
             Card(Modifier.fillMaxWidth().clickable { onNavigate("Community") }) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Forum, null, tint = MaterialTheme.colorScheme.primary)
