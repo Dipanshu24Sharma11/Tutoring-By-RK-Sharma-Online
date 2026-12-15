@@ -2,49 +2,219 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
     function signedIn() { return request.auth != null; }
-    function myUserPath() { return /databases/$(database)/documents/users/$(request.auth.uid); }
-    function hasUserProfile() { return signedIn() && exists(myUserPath()); }
-    function myRole() { return hasUserProfile() ? get(myUserPath()).data.role : 'guest'; }
-    function isApproved() { return hasUserProfile() && get(myUserPath()).data.status == 'approved'; }
-    function isStaff() { return isApproved() && myRole() in ['admin', 'teacher']; }
-    function isAdmin() { return isApproved() && myRole() == 'admin'; }
+    function userDoc(uid) { return get(/databases/$(database)/documents/users/$(uid)).data; }
+    function approved() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && userDoc(request.auth.uid).approved == true
+        && userDoc(request.auth.uid).status == 'approved';
+    }
+    function admin() {
+      return approved() && userDoc(request.auth.uid).role == 'admin';
+    }
+    function hasBatch(batchId) {
+      return approved()
+        && userDoc(request.auth.uid).batchIds is list
+        && batchId in userDoc(request.auth.uid).batchIds;
+    }
+    function assignedTeacher(batchId) {
+      return approved()
+        && userDoc(request.auth.uid).role == 'teacher'
+        && exists(/databases/$(database)/documents/batches/$(batchId))
+        && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds;
+    }
+    function canReadBatch(batchId) {
+      return admin() || hasBatch(batchId) || assignedTeacher(batchId);
+    }
+    function staffForBatch(batchId) {
+      return admin() || assignedTeacher(batchId);
+    }
+    function meetingOpen(meetingId) {
+      return exists(/databases/$(database)/documents/meetings/$(meetingId))
+        && get(/databases/$(database)/documents/meetings/$(meetingId)).data.startAt is timestamp
+        && get(/databases/$(database)/documents/meetings/$(meetingId)).data.expiresAt is timestamp
+        && request.time >= get(/databases/$(database)/documents/meetings/$(meetingId)).data.startAt
+        && request.time < get(/databases/$(database)/documents/meetings/$(meetingId)).data.expiresAt
+        && get(/databases/$(database)/documents/meetings/$(meetingId)).data.status != 'ended';
+    }
 
     match /users/{uid} {
-      allow create: if signedIn() && request.auth.uid == uid && request.resource.data.uid == uid
-        && request.resource.data.role == 'student' && request.resource.data.status == 'pending'
-        && request.resource.data.keys().hasOnly(['uid','email','name','role','status','createdAt']);
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin());
-      allow update, delete: if isAdmin();
+      allow get: if signedIn() && (
+        request.auth.uid == uid
+        || admin()
+        || (approved()
+          && userDoc(request.auth.uid).role == 'teacher'
+          && userDoc(uid).role == 'student'
+          && userDoc(uid).batchIds is list
+          && userDoc(request.auth.uid).batchIds is list
+          && userDoc(uid).batchIds.hasAny(userDoc(request.auth.uid).batchIds))
+      );
+      allow list: if admin();
+      // Self sign-up: a user can create only their own pending student profile.
+      // Admin-created accounts: only an already-approved admin may create another profile.
+      allow create: if (
+        signedIn() && request.auth.uid == uid
+        && request.resource.data.keys().hasOnly(['name','email','role','approved','status','createdAt','batchIds'])
+        && request.resource.data.role == 'student'
+        && request.resource.data.approved == false
+        && request.resource.data.status == 'pending'
+        && request.resource.data.batchIds is list
+        && request.resource.data.batchIds.size() == 0
+      ) || (
+        admin()
+        && request.resource.data.keys().hasOnly(['name','email','contact','role','approved','status','createdBy','createdAt','batchIds'])
+        && request.resource.data.name is string
+        && request.resource.data.email is string
+        && request.resource.data.role in ['student','teacher','admin']
+        && request.resource.data.approved == true
+        && request.resource.data.status == 'approved'
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.batchIds is list
+      );
+      allow update, delete: if admin();
     }
 
-    match /classes/{id} {
-      allow read: if isApproved();
-      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
-      allow update, delete: if isStaff();
-    }
-    match /materials/{id} {
-      allow read: if isApproved();
-      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
-      allow update, delete: if isStaff();
-    }
-    match /assignments/{id} {
-      allow read: if isApproved();
-      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','dueDate','url','createdAt','createdBy']);
-      allow update, delete: if isStaff();
-    }
-    match /notices/{id} {
-      allow read: if isApproved();
-      allow create: if isStaff() && request.resource.data.keys().hasOnly(['title','subject','description','url','createdAt','createdBy']);
-      allow update, delete: if isStaff();
-    }
-    match /messages/{id} {
-      allow read: if isApproved();
-      allow create: if isApproved() && request.resource.data.uid == request.auth.uid
-        && request.resource.data.text is string && request.resource.data.text.size() > 0
+
+    // Global community feed used by the native app. Only approved members may read/post.
+    match /messages/{messageId} {
+      allow read: if approved();
+      allow create: if approved()
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.name is string
+        && request.resource.data.text is string
+        && request.resource.data.text.size() > 0
         && request.resource.data.text.size() <= 1000
         && request.resource.data.keys().hasOnly(['uid','name','text','createdAt']);
       allow update: if false;
-      allow delete: if isApproved() && (resource.data.uid == request.auth.uid || isAdmin());
+      allow delete: if approved() && (resource.data.uid == request.auth.uid || admin());
+    }
+
+    match /batchPresence/{presenceId} {
+      allow read: if approved() && resource.data.batchId is string && canReadBatch(resource.data.batchId);
+      allow create, update: if approved()
+        && request.resource.data.keys().hasOnly(['batchId','uid','name','online','lastSeen'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.batchId is string
+        && canReadBatch(request.resource.data.batchId)
+        && request.resource.data.online is bool;
+      allow delete: if approved() && resource.data.uid == request.auth.uid;
+    }
+    match /deviceTokens/{uid} {
+      allow read, create, update, delete: if approved() && request.auth.uid == uid;
+    }
+
+    match /batches/{batchId} {
+      allow read: if admin()
+        || (approved() && request.auth.uid in resource.data.teacherIds)
+        || (approved() && request.auth.uid in resource.data.studentIds);
+      allow create, update, delete: if admin();
+    }
+
+    // Legacy daily attendance documents remain staff-readable only.
+    match /attendance/{sessionId} {
+      allow get: if approved() && (admin() || assignedTeacher(resource.data.batchId));
+      allow list: if admin();
+    }
+    // New attendance rows are split per student. Staff can manage a batch;
+    // each student can read only their own mirrored history document.
+    match /attendance/{sessionId}/students/{studentUid} {
+      allow get, list: if approved() && (admin() || assignedTeacher(resource.data.batchId));
+      allow create, update: if request.resource.data.keys().hasOnly(['batchId','date','studentId','status','markedBy','updatedAt'])
+        && request.resource.data.batchId is string
+        && request.resource.data.date is string
+        && request.resource.data.studentId == studentUid
+        && request.resource.data.status in ['Present','Absent']
+        && request.resource.data.markedBy == request.auth.uid
+        && (admin() || assignedTeacher(request.resource.data.batchId))
+        && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
+        && studentUid in get(/databases/$(database)/documents/batches/$(request.resource.data.batchId)).data.studentIds;
+      allow delete: if admin() || assignedTeacher(resource.data.batchId);
+    }
+    match /users/{uid}/attendance/{recordId} {
+      // The UID-scoped path makes a student's history private. Only batch staff
+      // can create or change the mirrored history rows.
+      allow get, list: if approved() && request.auth.uid == uid
+        && userDoc(uid).role == 'student';
+      allow create, update: if request.resource.data.studentId == uid
+        && request.resource.data.status in ['Present','Absent']
+        && request.resource.data.batchId is string
+        && (admin() || assignedTeacher(request.resource.data.batchId))
+        && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
+        && uid in get(/databases/$(database)/documents/batches/$(request.resource.data.batchId)).data.studentIds;
+      allow delete: if admin() || assignedTeacher(resource.data.batchId);
+    }
+
+    match /{collection}/{docId} {
+      // Batch-scoped learning content. Documents must carry a batchId.
+      allow read: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings']
+        && resource.data.batchId is string
+        && canReadBatch(resource.data.batchId);
+      allow read: if collection == 'submissions' && approved()
+        && (admin() || assignedTeacher(resource.data.batchId) || resource.data.studentId == request.auth.uid);
+      allow create: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings','attendance']
+        && request.resource.data.batchId is string
+        && staffForBatch(request.resource.data.batchId);
+      allow update, delete: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings','attendance']
+        && resource.data.batchId is string
+        && staffForBatch(resource.data.batchId);
+      // Student submissions: students may create/read their own submission only.
+      allow create: if collection == 'submissions'
+        && approved()
+        && userDoc(request.auth.uid).role == 'student'
+        && request.resource.data.studentId == request.auth.uid
+        && request.resource.data.batchId is string
+        && hasBatch(request.resource.data.batchId);
+      allow update: if collection == 'submissions' && approved()
+        && resource.data.studentId == request.auth.uid
+        && request.resource.data.studentId == resource.data.studentId
+        && request.resource.data.batchId == resource.data.batchId;
+      allow delete: if collection == 'submissions' && admin();
+
+
+      // Batch community chat: approved members of the same assigned batch only.
+      allow read: if collection == 'batchChats' && approved()
+        && resource.data.batchId is string && canReadBatch(resource.data.batchId);
+      allow create: if collection == 'batchChats' && approved()
+        && request.resource.data.keys().hasOnly(['batchId','uid','name','text','createdAt','fileName','fileType','storagePath','fileSize'])
+        && request.resource.data.batchId is string
+        && canReadBatch(request.resource.data.batchId)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 2000
+        && (request.resource.data.text.size() > 0 || (request.resource.data.storagePath is string && request.resource.data.fileName is string && request.resource.data.fileType in ['image/jpeg','image/png','image/webp','application/pdf']))
+        && (!('storagePath' in request.resource.data) || (request.resource.data.storagePath.matches('batchChats/' + request.resource.data.batchId + '/' + request.auth.uid + '/.*') && request.resource.data.fileSize is int && request.resource.data.fileSize <= 10485760));
+      allow update, delete: if collection == 'batchChats' && approved()
+        && (admin() || resource.data.uid == request.auth.uid)
+        && canReadBatch(resource.data.batchId);
+
+      // Shared classroom collaboration data.
+      allow read: if collection in ['roomChats','roomBoards','roomAttachments']
+        && resource.data.batchId is string
+        && canReadBatch(resource.data.batchId)
+        && meetingOpen(resource.data.meetingId);
+      allow create: if collection == 'roomChats'
+        && request.resource.data.batchId is string
+        && canReadBatch(request.resource.data.batchId)
+        && meetingOpen(request.resource.data.meetingId)
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.text is string
+        && request.resource.data.text.size() <= 2000;
+      allow update, delete: if collection == 'roomChats'
+        && approved()
+        && (admin() || resource.data.uid == request.auth.uid)
+        && meetingOpen(resource.data.meetingId);
+      allow create, update: if collection == 'roomBoards'
+        && request.resource.data.batchId is string
+        && staffForBatch(request.resource.data.batchId)
+        && meetingOpen(request.resource.data.meetingId);
+      allow delete: if collection == 'roomBoards'
+        && resource.data.batchId is string
+        && staffForBatch(resource.data.batchId)
+        && meetingOpen(resource.data.meetingId);
+      allow create: if collection == 'roomAttachments'
+        && request.resource.data.batchId is string
+        && staffForBatch(request.resource.data.batchId)
+        && meetingOpen(request.resource.data.meetingId);
     }
   }
 }
