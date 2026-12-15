@@ -73,11 +73,11 @@ class MainActivity : ComponentActivity() {
         setContent { TutoringApp() }
     }
 
-    fun openJitsiMeeting(meeting: MeetingItem, asTeacher: Boolean) {
-        if (asTeacher) pendingTeacherMeetingId = meeting.id
+    fun openJitsiMeeting(meetingId: String, roomName: String, asTeacher: Boolean) {
+        if (asTeacher) pendingTeacherMeetingId = meetingId
         val options = JitsiMeetConferenceOptions.Builder()
             .setServerURL(URL("https://meet.jit.si"))
-            .setRoom(meeting.roomName)
+            .setRoom(roomName)
             .setConfigOverride("requireDisplayName", true)
             .setFeatureFlag("welcomepage.enabled", false)
             .build()
@@ -570,7 +570,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Attendance" -> AttendanceScreen(profile)
                 "Users" -> UserManagement()
                 "Meetings" -> MeetingScreen(profile) { meeting, asTeacher ->
-                    (context as? MainActivity)?.openJitsiMeeting(meeting, asTeacher)
+                    (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
                 }
                 else -> FeedScreen(page, profile)
             }
