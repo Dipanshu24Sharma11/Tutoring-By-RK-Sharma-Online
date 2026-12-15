@@ -1,6 +1,8 @@
 package com.tutoringbyrksharma.online
 
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -33,6 +35,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -91,22 +94,61 @@ private object Repository {
     val db: FirebaseFirestore = FirebaseFirestore.getInstance()
 
     fun getProfile(uid: String, done: (Profile?, String?) -> Unit) {
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        val timeout = Runnable {
+            if (completed.compareAndSet(false, true)) {
+                done(null, "Profile loading timed out. Check your internet connection and try again.")
+            }
+        }
+        handler.postDelayed(timeout, 15000L)
+
+        fun finish(profile: Profile?, error: String?) {
+            if (completed.compareAndSet(false, true)) {
+                handler.removeCallbacks(timeout)
+                done(profile, error)
+            }
+        }
+
         db.collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
                 if (doc.exists()) {
                     val approved = doc.getBoolean("approved") == true || doc.getString("status") == "approved"
                     val status = if (approved) "approved" else (doc.getString("status") ?: "pending")
-                    done(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
+                    finish(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
                         doc.getString("role") ?: "student", status,
                         (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()), null)
+                } else {
+                    finish(null, "User profile not found. Ask your administrator for help.")
                 }
-                else done(null, "User profile not found. Ask your administrator for help.")
-            }.addOnFailureListener { done(null, it.localizedMessage) }
+            }.addOnFailureListener { error ->
+                finish(null, error.localizedMessage ?: "Could not load your user profile. Check Firestore access.")
+            }
     }
 
     fun signIn(email: String, password: String, done: (String?) -> Unit) {
+        val completed = AtomicBoolean(false)
+        val handler = Handler(Looper.getMainLooper())
+        val timeout = Runnable {
+            if (completed.compareAndSet(false, true)) {
+                done("Sign-in timed out. Check your internet connection and try again.")
+            }
+        }
+        handler.postDelayed(timeout, 20000L)
+
         auth.signInWithEmailAndPassword(email.trim(), password)
-            .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+            .addOnSuccessListener {
+                if (completed.compareAndSet(false, true)) {
+                    handler.removeCallbacks(timeout)
+                    done(null)
+                }
+            }
+            .addOnFailureListener { error ->
+                if (completed.compareAndSet(false, true)) {
+                    handler.removeCallbacks(timeout)
+                    done(error.localizedMessage ?: "Sign-in failed. Please check your email and password.")
+                }
+            }
     }
 
     fun signUp(name: String, email: String, password: String, done: (String?) -> Unit) {
