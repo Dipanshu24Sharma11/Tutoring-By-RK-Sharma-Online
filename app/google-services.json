@@ -1,26 +1,36 @@
 {
   "project_info": {
-    "project_number": "240010297193",
-    "project_id": "tutoring-by-r-k-sharma-27e77",
-    "storage_bucket": "tutoring-by-r-k-sharma-27e77.firebasestorage.app"
+    "project_number": "849862349585",
+    "project_id": "tutoring-by-r-k-sharma",
+    "storage_bucket": "tutoring-by-r-k-sharma.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:240010297193:android:c444390f7a5bb394a847f8",
+        "mobilesdk_app_id": "1:849862349585:android:3a4f9b1bbf037a618232b0",
         "android_client_info": {
           "package_name": "com.tutoringbyrksharma.online"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "849862349585-qfbvn0di4rc7pr67mbplvai02d8kf2d9.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
-          "current_key": "AIzaSyAEbn9n0Cm0zHGjBf5yUfPcBb84Nd7XEn4"
+          "current_key": "AIzaSyCp84cAsizXK2VMIP_h7CT_rS3W7i-yGTI"
         }
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "849862349585-qfbvn0di4rc7pr67mbplvai02d8kf2d9.apps.googleusercontent.com",
+            "client_type": 3
+            }
+          ]
         }
       }
     }
