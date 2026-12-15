@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FieldPath
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
@@ -40,6 +41,7 @@ class MainActivity : ComponentActivity() {
 private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList())
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
+private data class BatchItem(val id: String, val name: String, val course: String)
 
 private object Repository {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -118,8 +120,38 @@ private object Repository {
             }
     }
 
-    fun observeFeed(collection: String, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
-        return db.collection(collection).orderBy("createdAt", Query.Direction.DESCENDING)
+    fun observeBatches(profile: Profile, done: (List<BatchItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        val query = when {
+            profile.role == "admin" -> db.collection("batches")
+            profile.role == "teacher" -> db.collection("batches").whereArrayContains("teacherIds", profile.uid)
+            else -> db.collection("batches").whereArrayContains("studentIds", profile.uid)
+        }
+        return query.addSnapshotListener { snapshot, error ->
+            if (error != null) fail(error.localizedMessage ?: "Unable to load batches")
+            else done(snapshot?.documents?.map { d ->
+                BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "")
+            } ?: emptyList())
+        }
+    }
+
+    fun createBatch(name: String, course: String, done: (String?) -> Unit) {
+        db.collection("batches").add(mapOf(
+            "name" to name.trim(), "course" to course.trim(),
+            "teacherIds" to emptyList<String>(), "studentIds" to emptyList<String>(),
+            "createdAt" to FieldValue.serverTimestamp()
+        )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun observeFeed(collection: String, profile: Profile, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        val base = db.collection(collection)
+        val query = if (profile.role == "admin") base
+            else if (profile.batchIds.isNotEmpty()) base.whereIn("batchId", profile.batchIds.take(30))
+            else null
+        if (query == null) {
+            done(emptyList())
+            return object : ListenerRegistration { override fun remove() {} }
+        }
+        return query.orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Unable to load content")
                 else done(snapshot?.documents?.map { d -> FeedItem(d.id, d.getString("title") ?: "",
@@ -127,11 +159,11 @@ private object Repository {
             }
     }
 
-    fun publish(collection: String, uid: String, title: String, subject: String, description: String,
+    fun publish(collection: String, uid: String, batchId: String, title: String, subject: String, description: String,
                 url: String, dueDate: String, done: (String?) -> Unit) {
         val data = hashMapOf<String, Any>("title" to title.trim(), "subject" to subject.trim(),
             "description" to description.trim(), "url" to url.trim(),
-            "createdAt" to FieldValue.serverTimestamp(), "createdBy" to uid)
+            "createdAt" to FieldValue.serverTimestamp(), "createdBy" to uid, "batchId" to batchId)
         if (collection == "assignments") data["dueDate"] = dueDate
         db.collection(collection).add(data).addOnSuccessListener { done(null) }
             .addOnFailureListener { done(it.localizedMessage) }
@@ -262,7 +294,7 @@ private fun AuthScreen(
 private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Home", "Classes", "Materials", "Assignments", "Notices", "Community") +
+    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Notices", "Community") +
         if (profile.role == "admin") listOf("Users") else emptyList()
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(
@@ -284,13 +316,14 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             }
             when (page) {
                 "Home" -> Dashboard(profile) { destination -> page = destination }
+                "Batches" -> BatchScreen(profile)
                 "Community" -> CommunityScreen(profile)
                 "Users" -> UserManagement()
-                else -> FeedScreen(page)
+                else -> FeedScreen(page, profile)
             }
         }
     }
-    if (publishDialog) PublishDialog(page.lowercase(), profile.uid) { publishDialog = false }
+    if (publishDialog) PublishDialog(page.lowercase(), profile) { publishDialog = false }
 }
 
 @Composable
@@ -387,12 +420,81 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
 }
 
 @Composable
-private fun FeedScreen(page: String) {
+private fun BatchScreen(profile: Profile) {
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var showCreate by remember { mutableStateOf(false) }
+    DisposableEffect(profile.uid) {
+        val listener = Repository.observeBatches(profile, { batches = it }, { error = it })
+        onDispose { listener.remove() }
+    }
+    Column(Modifier.fillMaxSize().padding(16.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("My Batches", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("${batches.size} assigned batches", style = MaterialTheme.typography.bodySmall)
+            }
+            if (profile.role == "admin") Button(onClick = { showCreate = true }) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Create")
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (batches.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(if (profile.role == "admin") "Create your first batch." else "No batch has been assigned to your account yet.")
+            }
+        } else LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(batches) { batch ->
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column {
+                            Text(batch.name, fontWeight = FontWeight.Bold)
+                            if (batch.course.isNotBlank()) Text(batch.course, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showCreate) {
+        var name by remember { mutableStateOf("") }
+        var course by remember { mutableStateOf("") }
+        var saving by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!saving) showCreate = false },
+            title = { Text("Create batch") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(name, { name = it }, label = { Text("Batch name") }, singleLine = true)
+                    OutlinedTextField(course, { course = it }, label = { Text("Course / subject") }, singleLine = true)
+                    if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !saving && name.isNotBlank(), onClick = {
+                    saving = true
+                    Repository.createBatch(name, course) { result ->
+                        saving = false
+                        if (result == null) { showCreate = false; error = "" } else error = result
+                    }
+                }) { Text(if (saving) "Saving…" else "Create") }
+            },
+            dismissButton = { TextButton(onClick = { showCreate = false }) { Text("Cancel") } }
+        )
+    }
+}
+
+@Composable
+private fun FeedScreen(page: String, profile: Profile) {
     val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; else -> "notices" }
     var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     DisposableEffect(collection) {
-        val listener = Repository.observeFeed(collection, { entries = it }, { error = it })
+        val listener = Repository.observeFeed(collection, profile, { entries = it }, { error = it })
         onDispose { listener.remove() }
     }
     when {
@@ -413,16 +515,40 @@ private fun FeedScreen(page: String) {
 }
 
 @Composable
-private fun PublishDialog(page: String, uid: String, dismiss: () -> Unit) {
+private fun PublishDialog(page: String, profile: Profile, dismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var dueDate by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
+    var batchMenu by remember { mutableStateOf(false) }
+    DisposableEffect(profile.uid) {
+        val listener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isBlank()) selectedBatchId = loaded.firstOrNull()?.id ?: ""
+        }, { error = it })
+        onDispose { listener.remove() }
+    }
     val collection = when (page) { "classes" -> "classes"; "materials" -> "materials"; "assignments" -> "assignments"; else -> "notices" }
     AlertDialog(onDismissRequest = dismiss, title = { Text("Publish " + collection) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Batch", style = MaterialTheme.typography.labelLarge)
+            Box {
+                OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select a batch")
+                }
+                DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                            selectedBatchId = batch.id
+                            batchMenu = false
+                        })
+                    }
+                }
+            }
             OutlinedTextField(title, { title = it }, label = { Text("Title") })
             if (collection != "notices") OutlinedTextField(subject, { subject = it }, label = { Text("Subject") })
             OutlinedTextField(description, { description = it }, label = { Text("Description") })
@@ -431,8 +557,9 @@ private fun PublishDialog(page: String, uid: String, dismiss: () -> Unit) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         }
     }, confirmButton = { TextButton(onClick = {
-        if (title.isBlank()) error = "Title is required"
-        else Repository.publish(collection, uid, title, subject, description, url, dueDate) { result ->
+        if (selectedBatchId.isBlank()) error = "Create or assign a batch before publishing."
+        else if (title.isBlank()) error = "Title is required"
+        else Repository.publish(collection, profile.uid, selectedBatchId, title, subject, description, url, dueDate) { result ->
             if (result == null) dismiss() else error = result
         }
     }) { Text("Publish") } }, dismissButton = { TextButton(onClick = dismiss) { Text("Cancel") } })
