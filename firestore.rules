@@ -14,13 +14,29 @@ service cloud.firestore {
     }
     function hasBatch(batchId) {
       return approved()
-        && userDoc(request.auth.uid).batchIds is list
-        && batchId in userDoc(request.auth.uid).batchIds;
+        && exists(/databases/$(database)/documents/batches/$(batchId))
+        && (
+          (userDoc(request.auth.uid).role == 'student'
+            && (
+              (userDoc(request.auth.uid).batchIds is list
+                && batchId in userDoc(request.auth.uid).batchIds)
+              || (get(/databases/$(database)/documents/batches/$(batchId)).data.studentIds is list
+                && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.studentIds)
+            ))
+          || (userDoc(request.auth.uid).role == 'teacher'
+            && (
+              (userDoc(request.auth.uid).batchIds is list
+                && batchId in userDoc(request.auth.uid).batchIds)
+              || (get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds is list
+                && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds)
+            ))
+        );
     }
     function assignedTeacher(batchId) {
       return approved()
         && userDoc(request.auth.uid).role == 'teacher'
         && exists(/databases/$(database)/documents/batches/$(batchId))
+        && get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds is list
         && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds;
     }
     function canReadBatch(batchId) {
