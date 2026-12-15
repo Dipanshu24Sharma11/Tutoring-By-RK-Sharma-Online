@@ -134,6 +134,14 @@ private object Repository {
         }
     }
 
+    fun assignUserToBatch(user: Profile, batch: BatchItem, done: (String?) -> Unit) {
+        val batchField = if (user.role == "teacher") "teacherIds" else "studentIds"
+        val write = db.batch()
+        write.update(db.collection("users").document(user.uid), "batchIds", FieldValue.arrayUnion(batch.id))
+        write.update(db.collection("batches").document(batch.id), batchField, FieldValue.arrayUnion(user.uid))
+        write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
     fun createBatch(name: String, course: String, done: (String?) -> Unit) {
         db.collection("batches").add(mapOf(
             "name" to name.trim(), "course" to course.trim(),
@@ -604,7 +612,12 @@ private fun UserManagement() {
     var users by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var showAddUser by remember { mutableStateOf(false) }
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var assigningUser by remember { mutableStateOf<Profile?>(null) }
     DisposableEffect(Unit) {
+        val batchListener = Repository.db.collection("batches").addSnapshotListener { snapshot, e ->
+            if (e == null) batches = snapshot?.documents?.map { d -> BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "") } ?: emptyList()
+        }
         val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load users"
             else users = snapshot?.documents?.map { d ->
@@ -615,7 +628,7 @@ private fun UserManagement() {
                     (d.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList())
             } ?: emptyList()
         }
-        onDispose { listener.remove() }
+        onDispose { listener.remove(); batchListener.remove() }
     }
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -641,7 +654,9 @@ private fun UserManagement() {
                             Text("Role: " + user.role + " • " + user.status.uppercase(),
                                 style = MaterialTheme.typography.bodySmall)
                         }
-                        Box {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (user.role != "admin") TextButton(onClick = { assigningUser = user }) { Text("Assign") }
+                            Box {
                             TextButton(onClick = { expanded = true }) { Text("Manage") }
                             DropdownMenu(expanded, { expanded = false }) {
                                 if (user.status != "approved") {
@@ -666,11 +681,34 @@ private fun UserManagement() {
                                     })
                                 }
                             }
+                            }
                         }
                     }
                 }
             }
         }
+    }
+    val targetUser = assigningUser
+    if (targetUser != null) {
+        AlertDialog(
+            onDismissRequest = { assigningUser = null },
+            title = { Text("Assign batch to ${targetUser.name}") },
+            text = {
+                if (batches.isEmpty()) Text("Create a batch first.")
+                else Column {
+                    batches.forEach { batch ->
+                        TextButton(onClick = {
+                            Repository.assignUserToBatch(targetUser, batch) { result ->
+                                if (result == null) assigningUser = null else error = result
+                            }
+                        }, modifier = Modifier.fillMaxWidth()) {
+                            Text(batch.name + if (targetUser.batchIds.contains(batch.id)) " • Assigned" else "")
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { assigningUser = null }) { Text("Close") } }
+        )
     }
     if (showAddUser) {
         AddUserDialog(
