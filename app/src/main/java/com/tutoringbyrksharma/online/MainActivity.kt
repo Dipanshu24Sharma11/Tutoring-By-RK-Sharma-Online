@@ -2,8 +2,12 @@ package com.tutoringbyrksharma.online
 
 import android.os.Bundle
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.localbroadcastmanager.content.LocalBroadcastManager
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -26,19 +30,82 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.Timestamp
+import org.jitsi.meet.sdk.BroadcastEvent
+import org.jitsi.meet.sdk.JitsiMeet
+import org.jitsi.meet.sdk.JitsiMeetActivity
+import org.jitsi.meet.sdk.JitsiMeetConferenceOptions
+import java.net.URL
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.UUID
 
 class MainActivity : ComponentActivity() {
+    private var pendingTeacherMeetingId: String? = null
+    private val jitsiReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent == null) return
+            val event = BroadcastEvent(intent)
+            if (event.type == BroadcastEvent.Type.CONFERENCE_JOINED) {
+                val meetingId = pendingTeacherMeetingId ?: return
+                pendingTeacherMeetingId = null
+                val startedAt = Date()
+                val expiresAt = Date(startedAt.time + 80L * 60L * 1000L)
+                FirebaseFirestore.getInstance().collection("meetings").document(meetingId)
+                    .update(mapOf(
+                        "teacherJoined" to true,
+                        "startAt" to Timestamp(startedAt),
+                        "expiresAt" to Timestamp(expiresAt),
+                        "status" to "active"
+                    ))
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         FirebaseApp.initializeApp(this)
+        LocalBroadcastManager.getInstance(this).registerReceiver(
+            jitsiReceiver,
+            IntentFilter(BroadcastEvent.Type.CONFERENCE_JOINED.action)
+        )
         setContent { TutoringApp() }
+    }
+
+    fun openJitsiMeeting(meeting: MeetingItem, asTeacher: Boolean) {
+        if (asTeacher) pendingTeacherMeetingId = meeting.id
+        val options = JitsiMeetConferenceOptions.Builder()
+            .setServerURL(URL("https://meet.jit.si"))
+            .setRoom(meeting.roomName)
+            .setConfigOverride("requireDisplayName", true)
+            .setFeatureFlag("welcomepage.enabled", false)
+            .build()
+        JitsiMeet.instantiateReactNative(this)
+        JitsiMeetActivity.launch(this, options)
+    }
+
+    override fun onDestroy() {
+        LocalBroadcastManager.getInstance(this).unregisterReceiver(jitsiReceiver)
+        super.onDestroy()
     }
 }
 
 private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList())
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String, val batchId: String)
+private data class MeetingItem(
+    val id: String,
+    val title: String,
+    val description: String,
+    val roomName: String,
+    val url: String,
+    val batchId: String,
+    val teacherJoined: Boolean,
+    val expiresAt: Date?,
+    val status: String
+) {
+    fun isExpired(): Boolean = expiresAt?.time?.let { it <= System.currentTimeMillis() } ?: false
+}
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 private data class BatchItem(val id: String, val name: String, val course: String)
 private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
@@ -241,6 +308,56 @@ private object Repository {
             .addOnFailureListener { done(it.localizedMessage) }
     }
 
+    fun createMeeting(profile: Profile, batchId: String, title: String, description: String,
+                      done: (MeetingItem?, String?) -> Unit) {
+        val ref = db.collection("meetings").document()
+        val roomName = "RKS" + UUID.randomUUID().toString().replace("-", "").take(18)
+        val data = mapOf(
+            "title" to title.trim(),
+            "subject" to "Live class",
+            "description" to description.trim(),
+            "url" to "https://meet.jit.si/$roomName",
+            "roomName" to roomName,
+            "batchId" to batchId,
+            "createdBy" to profile.uid,
+            "hostUid" to profile.uid,
+            "teacherJoined" to false,
+            "status" to "waiting",
+            "createdAt" to FieldValue.serverTimestamp()
+        )
+        ref.set(data).addOnSuccessListener {
+            done(MeetingItem(ref.id, title.trim(), description.trim(), roomName,
+                "https://meet.jit.si/$roomName", batchId, false, null, "waiting"), null)
+        }.addOnFailureListener { done(null, it.localizedMessage ?: "Could not create meeting") }
+    }
+
+    fun observeMeetings(profile: Profile, batchId: String,
+                        done: (List<MeetingItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+        var query = db.collection("meetings").whereEqualTo("batchId", batchId)
+        if (profile.role == "student") query = query.whereEqualTo("teacherJoined", true)
+        return query.orderBy("createdAt", Query.Direction.DESCENDING)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Unable to load meetings")
+                else done(snapshot?.documents?.mapNotNull { d ->
+                    val url = d.getString("url") ?: ""
+                    val room = d.getString("roomName")
+                        ?: url.substringAfterLast("/", "").substringBefore("?")
+                    if (room.isBlank()) null else MeetingItem(
+                        d.id,
+                        d.getString("title") ?: "Live class",
+                        d.getString("description") ?: "",
+                        room,
+                        url,
+                        d.getString("batchId") ?: "",
+                        d.getBoolean("teacherJoined") == true,
+                        d.getTimestamp("expiresAt")?.toDate(),
+                        d.getString("status") ?: "waiting"
+                    )
+                } ?: emptyList())
+            }
+    }
+
+
     fun submitAssignment(profile: Profile, assignment: FeedItem, answer: String, done: (String?) -> Unit) {
         val data = mapOf(
             "batchId" to assignment.batchId,
@@ -420,6 +537,7 @@ private fun AuthScreen(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
+    val context = LocalContext.current
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
     val tabs = if (profile.role == "admin")
@@ -436,7 +554,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             IconButton(onClick = logout) { Icon(Icons.Default.Logout, "Sign out") }
         }) },
         floatingActionButton = {
-            if (staff && page in listOf("Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices"))
+            if (staff && page in listOf("Classes", "Materials", "Assignments", "Tests", "Notices"))
                 FloatingActionButton(onClick = { publishDialog = true }) { Icon(Icons.Default.Add, "Add") }
         }
     ) { padding ->
@@ -451,6 +569,9 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Submissions" -> SubmissionsScreen(profile)
                 "Attendance" -> AttendanceScreen(profile)
                 "Users" -> UserManagement()
+                "Meetings" -> MeetingScreen(profile) { meeting, asTeacher ->
+                    (context as? MainActivity)?.openJitsiMeeting(meeting, asTeacher)
+                }
                 else -> FeedScreen(page, profile)
             }
         }
@@ -803,6 +924,178 @@ private fun FeedScreen(page: String, profile: Profile) {
     }
     val selected = submitting
     if (selected != null) SubmissionDialog(profile, selected, { submitting = null }) { message -> error = message ?: "" }
+}
+
+@Composable
+private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Unit) {
+    val staff = profile.role == "admin" || profile.role == "teacher"
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
+    var meetings by remember { mutableStateOf<List<MeetingItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var showCreate by remember { mutableStateOf(false) }
+
+    DisposableEffect(profile.uid, profile.role) {
+        val listener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
+                selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            }
+        }, { error = it })
+        onDispose { listener.remove() }
+    }
+    DisposableEffect(profile.uid, profile.role, selectedBatchId) {
+        if (selectedBatchId.isBlank()) {
+            meetings = emptyList()
+            onDispose { }
+        } else {
+            val listener = Repository.observeMeetings(profile, selectedBatchId,
+                { meetings = it }, { error = it })
+            onDispose { listener.remove() }
+        }
+    }
+
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Live Meetings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text("Jitsi video classes • 80-minute sessions", style = MaterialTheme.typography.bodySmall)
+            }
+            if (staff) Button(onClick = { showCreate = true }, enabled = batches.isNotEmpty()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(5.dp))
+                Text("New Meeting")
+            }
+        }
+        if (batches.isNotEmpty()) {
+            var batchMenu by remember { mutableStateOf(false) }
+            Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
+                OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+                }
+                DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                            selectedBatchId = batch.id
+                            batchMenu = false
+                        })
+                    }
+                }
+            }
+        }
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (selectedBatchId.isBlank()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text("No assigned batch is available.")
+            }
+        } else if (meetings.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(if (staff) "No meetings yet. Create a new meeting." else "No live meeting is available yet.")
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                items(meetings) { meeting ->
+                    val expired = meeting.isExpired() || meeting.status == "expired" || meeting.status == "ended"
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                            Text(meeting.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            if (meeting.description.isNotBlank()) Text(meeting.description)
+                            Text(
+                                when {
+                                    expired -> "Expired"
+                                    meeting.teacherJoined -> "Teacher has joined • Meeting is open"
+                                    else -> "Waiting for teacher to start"
+                                },
+                                color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            if (meeting.expiresAt != null && !expired) {
+                                Text("Ends: " + SimpleDateFormat("hh:mm a", Locale.getDefault()).format(meeting.expiresAt),
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                            val canJoin = !expired && (staff || meeting.teacherJoined)
+                            Button(
+                                onClick = { onJoin(meeting, staff) },
+                                enabled = canJoin,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    when {
+                                        expired -> "Meeting expired"
+                                        staff && !meeting.teacherJoined -> "Start as Teacher / Moderator"
+                                        staff -> "Join Meeting"
+                                        else -> "Join as Viewer"
+                                    }
+                                )
+                            }
+                            if (!staff && !meeting.teacherJoined) {
+                                Text("Students can join after the teacher starts the meeting.",
+                                    style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (showCreate) {
+        CreateMeetingDialog(profile, batches, onDismiss = { showCreate = false }) { meeting ->
+            showCreate = false
+            onJoin(meeting, true)
+        }
+    }
+}
+
+@Composable
+private fun CreateMeetingDialog(
+    profile: Profile,
+    batches: List<BatchItem>,
+    onDismiss: () -> Unit,
+    onCreated: (MeetingItem) -> Unit
+) {
+    var title by remember { mutableStateOf("Live Class") }
+    var description by remember { mutableStateOf("") }
+    var selectedBatchId by remember { mutableStateOf(batches.firstOrNull()?.id ?: "") }
+    var batchMenu by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        title = { Text("Create Jitsi Meeting") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box {
+                    OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                        Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
+                    }
+                    DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                        batches.forEach { batch ->
+                            DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                                selectedBatchId = batch.id
+                                batchMenu = false
+                            })
+                        }
+                    }
+                }
+                OutlinedTextField(title, { title = it }, label = { Text("Meeting title") }, singleLine = true)
+                OutlinedTextField(description, { description = it }, label = { Text("Description (optional)") }, minLines = 2)
+                Text("A unique Jitsi room will be created. The 80-minute timer starts after the teacher successfully joins.",
+                    style = MaterialTheme.typography.bodySmall)
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && title.isNotBlank() && selectedBatchId.isNotBlank(), onClick = {
+                busy = true
+                Repository.createMeeting(profile, selectedBatchId, title, description) { meeting, result ->
+                    busy = false
+                    if (meeting != null) onCreated(meeting) else error = result ?: "Could not create meeting."
+                }
+            }) { Text(if (busy) "Creating…" else "Create & Join") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 @Composable
