@@ -168,6 +168,7 @@ private object Repository {
                          fail: (String) -> Unit): ListenerRegistration {
         val sessionId = "${batchId}_${date}"
         return db.collection("attendance").document(sessionId).collection("students")
+            .whereEqualTo("batchId", batchId)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Unable to load attendance")
                 else done(snapshot?.documents?.associate { it.id to (it.getString("status") ?: "") } ?: emptyMap())
