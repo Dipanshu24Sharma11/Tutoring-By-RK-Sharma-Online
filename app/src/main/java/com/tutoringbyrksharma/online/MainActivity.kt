@@ -38,10 +38,11 @@ class MainActivity : ComponentActivity() {
 }
 
 private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList())
-private data class FeedItem(val id: String, val title: String, val description: String, val url: String)
+private data class FeedItem(val id: String, val title: String, val description: String, val url: String, val batchId: String)
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 private data class BatchItem(val id: String, val name: String, val course: String)
 private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
+private data class SubmissionItem(val id: String, val title: String, val answer: String, val status: String, val studentId: String, val batchId: String, val feedback: String)
 
 private object Repository {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -226,7 +227,7 @@ private object Repository {
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Unable to load content")
                 else done(snapshot?.documents?.map { d -> FeedItem(d.id, d.getString("title") ?: "",
-                    d.getString("description") ?: d.getString("subject") ?: "", d.getString("url") ?: "") } ?: emptyList())
+                    d.getString("description") ?: d.getString("subject") ?: "", d.getString("url") ?: "", d.getString("batchId") ?: "") } ?: emptyList())
             }
     }
 
@@ -238,6 +239,48 @@ private object Repository {
         if (collection == "assignments") data["dueDate"] = dueDate
         db.collection(collection).add(data).addOnSuccessListener { done(null) }
             .addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun submitAssignment(profile: Profile, assignment: FeedItem, answer: String, done: (String?) -> Unit) {
+        val data = mapOf(
+            "batchId" to assignment.batchId,
+            "studentId" to profile.uid,
+            "assignmentId" to assignment.id,
+            "assignmentTitle" to assignment.title,
+            "answer" to answer.trim(),
+            "status" to "submitted",
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        db.collection("submissions").add(data)
+            .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun observeSubmissions(profile: Profile, done: (List<SubmissionItem>) -> Unit,
+                           fail: (String) -> Unit): ListenerRegistration? {
+        val base = db.collection("submissions")
+        val query = when {
+            profile.role == "admin" -> base
+            profile.role == "student" -> base.whereEqualTo("studentId", profile.uid)
+            profile.batchIds.isNotEmpty() -> base.whereIn("batchId", profile.batchIds.take(30))
+            else -> null
+        } ?: return null
+        return query.orderBy("createdAt", Query.Direction.DESCENDING).addSnapshotListener { snapshot, error ->
+            if (error != null) fail(error.localizedMessage ?: "Unable to load submissions")
+            else done(snapshot?.documents?.map { d ->
+                SubmissionItem(d.id, d.getString("assignmentTitle") ?: "Assignment",
+                    d.getString("answer") ?: "", d.getString("status") ?: "submitted",
+                    d.getString("studentId") ?: "", d.getString("batchId") ?: "",
+                    d.getString("feedback") ?: "")
+            } ?: emptyList())
+        }
+    }
+
+    fun markSubmissionReviewed(submissionId: String, reviewerUid: String, feedback: String, done: (String?) -> Unit) {
+        db.collection("submissions").document(submissionId).update(mapOf(
+            "status" to "reviewed", "feedback" to feedback.trim(),
+            "reviewedBy" to reviewerUid, "updatedAt" to FieldValue.serverTimestamp()
+        )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
     fun sendMessage(profile: Profile, message: String, done: (String?) -> Unit) {
@@ -365,7 +408,7 @@ private fun AuthScreen(
 private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Community", "Attendance") +
+    val tabs = listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance") +
         if (profile.role == "admin") listOf("Users") else emptyList()
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(
@@ -389,6 +432,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Home" -> Dashboard(profile) { destination -> page = destination }
                 "Batches" -> BatchScreen(profile)
                 "Community" -> CommunityScreen(profile)
+                "Submissions" -> SubmissionsScreen(profile)
                 "Attendance" -> AttendanceScreen(profile)
                 "Users" -> UserManagement()
                 else -> FeedScreen(page, profile)
@@ -681,7 +725,8 @@ private fun FeedScreen(page: String, profile: Profile) {
     val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; "Tests" -> "tests"; "Meetings" -> "meetings"; else -> "notices" }
     var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
-    DisposableEffect(collection) {
+    var submitting by remember { mutableStateOf<FeedItem?>(null) }
+    DisposableEffect(collection, profile.uid) {
         val listener = Repository.observeFeed(collection, profile, { entries = it }, { error = it })
         onDispose { listener.remove() }
     }
@@ -695,10 +740,98 @@ private fun FeedScreen(page: String, profile: Profile) {
                         Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                         Text(item.description)
                         if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
+                        if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
                     }
                 }
             }
         }
+    }
+    val selected = submitting
+    if (selected != null) SubmissionDialog(profile, selected, { submitting = null }) { message -> error = message ?: "" }
+}
+
+@Composable
+private fun SubmissionDialog(profile: Profile, assignment: FeedItem, dismiss: () -> Unit, onResult: (String?) -> Unit) {
+    var answer by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = { if (!busy) dismiss() },
+        title = { Text("Submit: ${assignment.title}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(answer, { answer = it }, label = { Text("Your answer / submission link") },
+                    modifier = Modifier.fillMaxWidth(), minLines = 3)
+                if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = !busy && answer.isNotBlank(), onClick = {
+                busy = true
+                Repository.submitAssignment(profile, assignment, answer) { result ->
+                    busy = false
+                    if (result == null) { onResult(null); dismiss() } else error = result
+                }
+            }) { Text(if (busy) "Submitting…" else "Submit") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = dismiss) { Text("Cancel") } }
+    )
+}
+
+@Composable
+private fun SubmissionsScreen(profile: Profile) {
+    var entries by remember { mutableStateOf<List<SubmissionItem>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var reviewing by remember { mutableStateOf<SubmissionItem?>(null) }
+    DisposableEffect(profile.uid) {
+        val listener = Repository.observeSubmissions(profile, { entries = it }, { error = it })
+        onDispose { listener?.remove() }
+    }
+    Column(Modifier.fillMaxSize().padding(14.dp)) {
+        Text("Homework submissions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
+        if (entries.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("No submissions yet.")
+        } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(entries) { item ->
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(14.dp)) {
+                        Text(item.title, fontWeight = FontWeight.Bold)
+                        Text("Status: ${item.status}")
+                        Text(item.answer)
+                        if (item.feedback.isNotBlank()) Text("Feedback: ${item.feedback}")
+                        if (profile.role == "admin" || profile.role == "teacher") {
+                            TextButton(onClick = { reviewing = item }) { Text("Review submission") }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    val item = reviewing
+    if (item != null) {
+        var feedback by remember { mutableStateOf(item.feedback) }
+        var busy by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { if (!busy) reviewing = null },
+            title = { Text("Review submission") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(item.answer)
+                    OutlinedTextField(feedback, { feedback = it }, label = { Text("Feedback") })
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    busy = true
+                    Repository.markSubmissionReviewed(item.id, profile.uid, feedback) { result ->
+                        busy = false
+                        if (result == null) reviewing = null else error = result
+                    }
+                }) { Text("Mark reviewed") }
+            },
+            dismissButton = { TextButton(onClick = { reviewing = null }) { Text("Cancel") } }
+        )
     }
 }
 
