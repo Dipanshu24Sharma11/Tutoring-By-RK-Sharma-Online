@@ -954,6 +954,8 @@ private fun BatchScreen(profile: Profile) {
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
+    var deletingBatch by remember { mutableStateOf<BatchItem?>(null) }
+    var deleting by remember { mutableStateOf(false) }
     DisposableEffect(profile.uid) {
         val listener = Repository.observeBatches(profile, { batches = it }, { error = it })
         onDispose { listener.remove() }
@@ -985,14 +987,26 @@ private fun BatchScreen(profile: Profile) {
                             Text(batch.name, fontWeight = FontWeight.Bold)
                             if (batch.course.isNotBlank()) Text(batch.course, style = MaterialTheme.typography.bodySmall)
                         }
-                        if (profile.role == "admin") TextButton(onClick = {
-                            Repository.deleteBatch(batch) { result -> if (result != null) error = result }
-                        }) { Text("Delete") }
+                        if (profile.role == "admin") TextButton(onClick = { deletingBatch = batch }) { Text("Delete") }
                     }
                 }
             }
         }
     }
+    val batchToDelete = deletingBatch
+    if (batchToDelete != null) AlertDialog(
+        onDismissRequest = { if (!deleting) deletingBatch = null },
+        title = { Text("Delete batch?") },
+        text = { Text("Remove ${batchToDelete.name} and detach it from assigned users? Existing learning records will be kept.") },
+        confirmButton = { TextButton(enabled = !deleting, onClick = {
+            deleting = true
+            Repository.deleteBatch(batchToDelete) { result ->
+                deleting = false
+                if (result == null) deletingBatch = null else error = result
+            }
+        }) { Text(if (deleting) "Deleting…" else "Delete") } },
+        dismissButton = { TextButton(enabled = !deleting, onClick = { deletingBatch = null }) { Text("Cancel") } }
+    )
     if (showCreate) {
         var name by remember { mutableStateOf("") }
         var course by remember { mutableStateOf("") }
@@ -1768,6 +1782,8 @@ private fun UserManagement() {
     var showAddUser by remember { mutableStateOf(false) }
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var assigningUser by remember { mutableStateOf<Profile?>(null) }
+    var deletingUser by remember { mutableStateOf<Profile?>(null) }
+    var deletingUserBusy by remember { mutableStateOf(false) }
     DisposableEffect(Unit) {
         val batchListener = Repository.db.collection("batches").addSnapshotListener { snapshot, e ->
             if (e == null) batches = snapshot?.documents?.map { d -> BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "") } ?: emptyList()
@@ -1837,9 +1853,7 @@ private fun UserManagement() {
                                 if (user.uid != Repository.auth.currentUser?.uid) {
                                     DropdownMenuItem(text = { Text("Delete user") }, onClick = {
                                         expanded = false
-                                        FirebaseFunctions.getInstance().getHttpsCallable("adminDeleteUser")
-                                            .call(mapOf("uid" to user.uid))
-                                            .addOnFailureListener { error = it.localizedMessage ?: "Delete failed. Deploy adminDeleteUser first." }
+                                        deletingUser = user
                                     })
                                 }
                             }
@@ -1889,6 +1903,20 @@ private fun UserManagement() {
             dismissButton = { TextButton(enabled = !saving, onClick = { assigningUser = null }) { Text("Cancel") } }
         )
     }
+    val userToDelete = deletingUser
+    if (userToDelete != null) AlertDialog(
+        onDismissRequest = { if (!deletingUserBusy) deletingUser = null },
+        title = { Text("Permanently delete user?") },
+        text = { Text("This removes ${userToDelete.name}'s Firebase sign-in account, profile and batch memberships. This cannot be undone.") },
+        confirmButton = { TextButton(enabled = !deletingUserBusy, onClick = {
+            deletingUserBusy = true
+            FirebaseFunctions.getInstance().getHttpsCallable("adminDeleteUser")
+                .call(mapOf("uid" to userToDelete.uid))
+                .addOnSuccessListener { deletingUserBusy = false; deletingUser = null }
+                .addOnFailureListener { deletingUserBusy = false; error = it.localizedMessage ?: "Delete failed. Deploy the adminDeleteUser function first." }
+        }) { Text(if (deletingUserBusy) "Deleting…" else "Delete permanently") } },
+        dismissButton = { TextButton(enabled = !deletingUserBusy, onClick = { deletingUser = null }) { Text("Cancel") } }
+    )
     if (showAddUser) {
         AddUserDialog(
             context = context,
