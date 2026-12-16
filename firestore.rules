@@ -6,8 +6,10 @@ service cloud.firestore {
     function approved() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && userDoc(request.auth.uid).approved == true
-        && userDoc(request.auth.uid).status == 'approved';
+        && (
+          userDoc(request.auth.uid).approved == true
+          || userDoc(request.auth.uid).status == 'approved'
+        );
     }
     function admin() {
       return approved() && userDoc(request.auth.uid).role == 'admin';
@@ -36,8 +38,12 @@ service cloud.firestore {
       return approved()
         && userDoc(request.auth.uid).role == 'teacher'
         && exists(/databases/$(database)/documents/batches/$(batchId))
-        && get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds is list
-        && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds;
+        && (
+          (userDoc(request.auth.uid).batchIds is list
+            && batchId in userDoc(request.auth.uid).batchIds)
+          || (get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds is list
+            && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds)
+        );
     }
     function canReadBatch(batchId) {
       return admin() || hasBatch(batchId) || assignedTeacher(batchId);
