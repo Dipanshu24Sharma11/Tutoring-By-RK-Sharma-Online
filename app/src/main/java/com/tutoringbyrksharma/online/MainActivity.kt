@@ -691,7 +691,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
     val tabs = if (profile.role == "admin")
-        listOf("Home", "Batches", "Classes", "Materials", "Tests", "Meetings", "Notices", "Attendance", "Users")
+        listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Attendance", "Users")
     else
         listOf("Home", "Timetable", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance")
     val staff = profile.role == "admin" || profile.role == "teacher"
@@ -1230,7 +1230,7 @@ private fun FeedScreen(page: String, profile: Profile) {
                             if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
-                                if (profile.role == "admin") TextButton(onClick = { deletingEntry = item }) { Text("Delete") }
+                                if ((profile.role == "admin" || profile.role == "teacher") && page in listOf("Assignments", "Materials")) TextButton(onClick = { deletingEntry = item }) { Text("Delete") }
                             }
                         }
                     }
