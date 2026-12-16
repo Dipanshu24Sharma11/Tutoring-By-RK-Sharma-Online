@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -511,7 +512,32 @@ private fun TutoringApp() {
         if (uid == null) loading = false
         else Repository.getProfile(uid) { value, _ -> profile = value; loading = false }
     }
-    MaterialTheme(colorScheme = if (dark) darkColorScheme() else lightColorScheme()) {
+    val premiumLight = lightColorScheme(
+        primary = Color(0xFF5146D8),
+        onPrimary = Color.White,
+        primaryContainer = Color(0xFFE9E7FF),
+        onPrimaryContainer = Color(0xFF211A73),
+        secondary = Color(0xFF008F87),
+        onSecondary = Color.White,
+        secondaryContainer = Color(0xFFD7F6F0),
+        onSecondaryContainer = Color(0xFF004E49),
+        tertiary = Color(0xFFE18A35),
+        onTertiary = Color.White,
+        tertiaryContainer = Color(0xFFFFE8D1),
+        onTertiaryContainer = Color(0xFF6A3500),
+        background = Color(0xFFF7F7FC),
+        surface = Color(0xFFFFFEFF),
+        surfaceVariant = Color(0xFFF0EFF8)
+    )
+    val premiumDark = darkColorScheme(
+        primary = Color(0xFFB8B1FF),
+        secondary = Color(0xFF72D9CD),
+        tertiary = Color(0xFFFFBD82),
+        background = Color(0xFF10111B),
+        surface = Color(0xFF191A27),
+        surfaceVariant = Color(0xFF292A3A)
+    )
+    MaterialTheme(colorScheme = if (dark) premiumDark else premiumLight) {
         Surface(Modifier.fillMaxSize()) {
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
@@ -659,79 +685,211 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
 
 @Composable
 private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var attendance by remember { mutableStateOf<List<AttendanceItem>>(emptyList()) }
+    var attendanceError by remember { mutableStateOf("") }
+
+    DisposableEffect(profile.uid, profile.role) {
+        val batchListener = Repository.observeBatches(profile, { batches = it }, { })
+        val attendanceListener = if (profile.role == "student") {
+            Repository.observeStudentAttendance(profile.uid, { attendance = it }, { attendanceError = it })
+        } else null
+        onDispose {
+            batchListener.remove()
+            attendanceListener?.remove()
+        }
+    }
+
+    val presentCount = attendance.count { it.status.equals("Present", true) }
+    val absentCount = attendance.count { it.status.equals("Absent", true) }
+    val markedCount = presentCount + absentCount
+    val attendancePercent = if (markedCount > 0) (presentCount * 100 / markedCount) else -1
+    val attendanceMessage = when {
+        attendancePercent < 0 -> "Your attendance journey starts with the next class. Stay consistent!"
+        attendancePercent >= 90 -> "Amazing consistency! Keep it up — you're setting a great example."
+        attendancePercent >= 75 -> "You're building a strong routine. Keep showing up!"
+        else -> "Let's get back on track. Every class is a fresh chance to improve."
+    }
+    val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+    val greeting = when {
+        hour < 12 -> "GOOD MORNING"
+        hour < 17 -> "GOOD AFTERNOON"
+        else -> "GOOD EVENING"
+    }
+
     val sections = buildList {
-        add(Triple("Classes", Icons.Default.School, "Your class schedule and lessons"))
+        add(Triple("Classes", Icons.Default.School, "Your lessons and class updates"))
         add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
         if (profile.role != "admin") add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
         add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
-        add(Triple("Timetable", Icons.Default.CalendarMonth, "Scheduled classes and meeting times"))
-        add(Triple("Meetings", Icons.Default.VideoCall, "Join live Jitsi classes"))
+        if (profile.role != "admin") add(Triple("Timetable", Icons.Default.CalendarMonth, "Your upcoming class schedule"))
+        add(Triple("Meetings", Icons.Default.VideoCall, "Join live learning sessions"))
         add(Triple("Batches", Icons.Default.Groups, "Your assigned learning groups"))
-        add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance records"))
-        add(Triple("Notices", Icons.Default.Notifications, "Latest classroom updates"))
-        if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Talk with your learning community"))
+        add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance and progress"))
+        add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
+        if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Connect with your classmates"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
+        if (profile.role == "teacher") add(Triple("Submissions", Icons.Default.FactCheck, "Review student homework"))
     }
+    val tileColors = listOf(
+        Color(0xFFE7E9FF), Color(0xFFDDF5EF), Color(0xFFFFEBD9),
+        Color(0xFFFFE1E8), Color(0xFFE2F0FF), Color(0xFFF0E5FF)
+    )
+    val tileIcons = listOf(
+        Color(0xFF5146D8), Color(0xFF008F87), Color(0xFFCA741F),
+        Color(0xFFC34F75), Color(0xFF3279C7), Color(0xFF8452C8)
+    )
+
     LazyColumn(
-        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
             Card(
                 Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer)
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF29236F)),
+                elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
             ) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
-                    Text("WELCOME BACK", style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
-                    Text(profile.name, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
-                    Text("Your learning space is ready. What would you like to do today?")
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        AssistChip(onClick = { onNavigate("Home") },
-                            label = { Text(profile.role.replaceFirstChar { it.uppercase() }) },
-                            leadingIcon = { Icon(Icons.Default.VerifiedUser, null) })
-                        Spacer(Modifier.width(8.dp))
-                        Text("Tutoring By R K Sharma", style = MaterialTheme.typography.labelSmall)
+                Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(greeting, style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFC9C4FF), fontWeight = FontWeight.Bold)
+                    Text("Hey, ${profile.name.substringBefore(" ")}!", style = MaterialTheme.typography.headlineMedium,
+                        color = Color.White, fontWeight = FontWeight.ExtraBold)
+                    Text(
+                        if (profile.role == "teacher") "Your classroom is ready. Let's make today count."
+                        else if (profile.role == "admin") "Your learning platform is ready to manage."
+                        else "Small steps every day lead to big achievements.",
+                        color = Color(0xFFE5E3FF), style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(color = Color(0xFF5146D8), shape = MaterialTheme.shapes.large) {
+                            Text(profile.role.replaceFirstChar { it.uppercase() }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        }
+                        Surface(color = Color(0xFF423B91), shape = MaterialTheme.shapes.large) {
+                            Text("${batches.size} ${if (batches.size == 1) "batch" else "batches"}",
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                color = Color.White, style = MaterialTheme.typography.labelMedium)
+                        }
                     }
                 }
             }
         }
+
+        if (profile.role == "student") item {
+            Card(
+                Modifier.fillMaxWidth(),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor =
+                    if (attendancePercent >= 90) Color(0xFFDDF5EA)
+                    else if (attendancePercent >= 75) Color(0xFFE4F0FF)
+                    else if (attendancePercent >= 0) Color(0xFFFFEAD9)
+                    else Color(0xFFEDEAFF))
+            ) {
+                Row(Modifier.fillMaxWidth().padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Text("YOUR ATTENDANCE", color = Color(0xFF5146D8),
+                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                        Text(if (attendancePercent >= 0) "$attendancePercent% attendance" else "Your progress starts here",
+                            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.ExtraBold,
+                            color = Color(0xFF25234A))
+                        Text(
+                            if (attendanceError.isNotBlank()) "Attendance insight is temporarily unavailable."
+                            else attendanceMessage,
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFF514F68)
+                        )
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        Surface(
+                            modifier = Modifier.size(74.dp),
+                            shape = MaterialTheme.shapes.extraLarge,
+                            color = Color(0xFFFFFFFF)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    if (attendancePercent >= 90) Icons.Default.EmojiEvents
+                                    else if (attendancePercent >= 75) Icons.Default.TrendingUp
+                                    else Icons.Default.Favorite,
+                                    contentDescription = null, tint = Color(0xFF5146D8),
+                                    modifier = Modifier.size(34.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color(0xFFE2F0FF))) {
+                    Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Default.Groups, null, tint = Color(0xFF3279C7), modifier = Modifier.size(23.dp))
+                        Text(batches.size.toString(), style = MaterialTheme.typography.headlineSmall,
+                            color = Color(0xFF183E68), fontWeight = FontWeight.ExtraBold)
+                        Text("My batches", color = Color(0xFF365B7C), style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+                if (profile.role == "student") {
+                    Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color(0xFFFFEBD9))) {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Default.EventAvailable, null, tint = Color(0xFFCA741F), modifier = Modifier.size(23.dp))
+                            Text(if (attendancePercent >= 0) "$presentCount/$markedCount" else "—",
+                                style = MaterialTheme.typography.headlineSmall, color = Color(0xFF74400F),
+                                fontWeight = FontWeight.ExtraBold)
+                            Text("Classes present", color = Color(0xFF80552D), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                } else {
+                    Card(Modifier.weight(1f), colors = CardDefaults.cardColors(containerColor = Color(0xFFDDF5EF))) {
+                        Column(Modifier.padding(15.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFF008F87), modifier = Modifier.size(23.dp))
+                            Text("Let's go!", style = MaterialTheme.typography.headlineSmall,
+                                color = Color(0xFF005D57), fontWeight = FontWeight.ExtraBold)
+                            Text("Make today count", color = Color(0xFF276B65), style = MaterialTheme.typography.labelMedium)
+                        }
+                    }
+                }
+            }
+        }
+
         item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Explore your classroom", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.weight(1f))
-                Text("Tap a card", style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.weight(1f)) {
+                    Text("Your learning space", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Everything you need, one tap away", style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Icon(Icons.Default.Widgets, null, tint = MaterialTheme.colorScheme.primary)
             }
         }
         items(sections.chunked(2)) { pair ->
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                pair.forEachIndexed { index, section ->
+                pair.forEach { section ->
+                    val index = sections.indexOf(section)
                     val (label, icon, subtitle) = section
                     Card(
                         Modifier.weight(1f).height(148.dp).clickable { onNavigate(label) },
-                        colors = CardDefaults.cardColors(
-                            containerColor = if ((sections.indexOf(section) % 2) == 0)
-                                MaterialTheme.colorScheme.secondaryContainer
-                            else MaterialTheme.colorScheme.tertiaryContainer
-                        ),
+                        shape = MaterialTheme.shapes.large,
+                        colors = CardDefaults.cardColors(containerColor = tileColors[index % tileColors.size]),
                         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
                     ) {
-                        Column(
-                            Modifier.fillMaxSize().padding(14.dp),
-                            verticalArrangement = Arrangement.SpaceBetween
-                        ) {
+                        Column(Modifier.fillMaxSize().padding(15.dp), verticalArrangement = Arrangement.SpaceBetween) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Icon(icon, contentDescription = null, modifier = Modifier.size(30.dp),
-                                    tint = MaterialTheme.colorScheme.primary)
+                                Surface(shape = MaterialTheme.shapes.medium, color = Color.White.copy(alpha = 0.82f)) {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.padding(8.dp).size(23.dp),
+                                        tint = tileIcons[index % tileIcons.size])
+                                }
                                 Icon(Icons.Default.ArrowOutward, contentDescription = "Open $label",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    tint = Color(0xFF68647B), modifier = Modifier.size(18.dp))
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                Text(label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold,
+                                    color = Color(0xFF25233D))
                                 Text(subtitle, style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 2)
+                                    color = Color(0xFF5E5A70), maxLines = 2)
                             }
                         }
                     }
@@ -739,16 +897,25 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
                 if (pair.size == 1) Spacer(Modifier.weight(1f))
             }
         }
-        if (profile.role != "admin") item {
-            Card(Modifier.fillMaxWidth().clickable { onNavigate("Community") }) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Forum, null, tint = MaterialTheme.colorScheme.primary)
+
+        item {
+            Card(
+                Modifier.fillMaxWidth().clickable { onNavigate(if (profile.role == "teacher") "Submissions" else "Community") },
+                shape = MaterialTheme.shapes.large,
+                colors = CardDefaults.cardColors(containerColor = Color(0xFFF0E5FF))
+            ) {
+                Row(Modifier.padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(if (profile.role == "teacher") Icons.Default.FactCheck else Icons.Default.Forum,
+                        null, tint = Color(0xFF8452C8), modifier = Modifier.size(28.dp))
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text("Join the community", fontWeight = FontWeight.Bold)
-                        Text("Share updates and chat with members.", style = MaterialTheme.typography.bodySmall)
+                        Text(if (profile.role == "teacher") "Review student progress" else "Stay connected",
+                            fontWeight = FontWeight.Bold, color = Color(0xFF39235F))
+                        Text(if (profile.role == "teacher") "Check homework and leave helpful feedback."
+                            else "Your community is a place to learn together.",
+                            style = MaterialTheme.typography.bodySmall, color = Color(0xFF66527F))
                     }
-                    Icon(Icons.Default.ChevronRight, contentDescription = "Open community")
+                    Icon(Icons.Default.ChevronRight, null, tint = Color(0xFF8452C8))
                 }
             }
         }
