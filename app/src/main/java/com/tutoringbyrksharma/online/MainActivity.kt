@@ -1155,6 +1155,7 @@ private fun FeedScreen(page: String, profile: Profile) {
     var entries by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var submitting by remember { mutableStateOf<FeedItem?>(null) }
+    var deletingEntry by remember { mutableStateOf<FeedItem?>(null) }
     DisposableEffect(profile.uid, profile.role) {
         val listener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
@@ -1207,9 +1208,7 @@ private fun FeedScreen(page: String, profile: Profile) {
                             if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                                 if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
-                                if (profile.role == "admin") TextButton(onClick = {
-                                    Repository.deleteContent(collection, item.id) { result -> if (result != null) error = result }
-                                }) { Text("Delete") }
+                                if (profile.role == "admin") TextButton(onClick = { deletingEntry = item }) { Text("Delete") }
                             }
                         }
                     }
@@ -1217,6 +1216,18 @@ private fun FeedScreen(page: String, profile: Profile) {
             }
         }
     }
+    val entryToDelete = deletingEntry
+    if (entryToDelete != null) AlertDialog(
+        onDismissRequest = { deletingEntry = null },
+        title = { Text("Delete item?") },
+        text = { Text("Delete ${entryToDelete.title}? This action cannot be undone.") },
+        confirmButton = { TextButton(onClick = {
+            Repository.deleteContent(collection, entryToDelete.id) { result ->
+                if (result == null) deletingEntry = null else error = result
+            }
+        }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { deletingEntry = null }) { Text("Cancel") } }
+    )
     val selected = submitting
     if (selected != null) SubmissionDialog(profile, selected, { submitting = null }) { message -> error = message ?: "" }
 }
@@ -1394,6 +1405,7 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
     var meetings by remember { mutableStateOf<List<MeetingItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var showCreate by remember { mutableStateOf(false) }
+    var deletingMeeting by remember { mutableStateOf<MeetingItem?>(null) }
 
     DisposableEffect(profile.uid, profile.role) {
         val listener = Repository.observeBatches(profile, { loaded ->
@@ -1496,15 +1508,25 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
                                 Text("Students can join after the teacher starts the meeting.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
-                            if (profile.role == "admin") TextButton(onClick = {
-                                Repository.deleteContent("meetings", meeting.id) { result -> if (result != null) error = result }
-                            }) { Text("Delete meeting") }
+                            if (profile.role == "admin") TextButton(onClick = { deletingMeeting = meeting }) { Text("Delete meeting") }
                         }
                     }
                 }
             }
         }
     }
+    val meetingToDelete = deletingMeeting
+    if (meetingToDelete != null) AlertDialog(
+        onDismissRequest = { deletingMeeting = null },
+        title = { Text("Delete meeting?") },
+        text = { Text("Delete ${meetingToDelete.title}? Students will no longer see this meeting in the app.") },
+        confirmButton = { TextButton(onClick = {
+            Repository.deleteContent("meetings", meetingToDelete.id) { result ->
+                if (result == null) deletingMeeting = null else error = result
+            }
+        }) { Text("Delete") } },
+        dismissButton = { TextButton(onClick = { deletingMeeting = null }) { Text("Cancel") } }
+    )
     if (showCreate) {
         CreateMeetingDialog(profile, batches, onDismiss = { showCreate = false }) {
             showCreate = false
