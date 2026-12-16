@@ -388,7 +388,11 @@ private object Repository {
             "updatedAt" to FieldValue.serverTimestamp()
         )
         db.collection("submissions").add(data)
-            .addOnSuccessListener { done(null) }.addOnFailureListener { don    fun observeSubmissions(profile: Profile, done: (List<SubmissionItem>) -> Unit,
+            .addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.localizedMessage ?: "Could not submit assignment") }
+    }
+
+    fun observeSubmissions(profile: Profile, done: (List<SubmissionItem>) -> Unit,
                            fail: (String) -> Unit): ListenerRegistration? {
         val base = db.collection("submissions")
 
@@ -422,8 +426,8 @@ private object Repository {
                 }
         }
 
-        // Query each teacher batch separately. A whereIn query across multiple
-        // batchIds cannot reliably prove the per-document teacher access rule.
+        // Query each teacher batch separately so each query can satisfy the
+        // batch-scoped Firestore access rule.
         val batchIds = profile.batchIds.distinct().take(30)
         if (profile.role != "teacher" || batchIds.isEmpty()) return null
 
@@ -453,9 +457,6 @@ private object Repository {
             override fun remove() {
                 listeners.forEach { it.remove() }
             }
-        }
-    }
-?: emptyList())
         }
     }
 
