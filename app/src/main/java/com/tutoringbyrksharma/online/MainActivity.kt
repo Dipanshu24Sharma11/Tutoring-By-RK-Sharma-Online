@@ -86,7 +86,7 @@ private data class MeetingItem(
 ) {
     fun isExpired(): Boolean = expiresAt?.time?.let { it <= System.currentTimeMillis() } ?: false
 }
-private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
+private data class ChatItem(val id: String, val name: String, val message: String, val time: String, val uid: String, val deleted: Boolean = false)
 private data class BatchItem(val id: String, val name: String, val course: String)
 private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
 private data class SubmissionItem(val id: String, val title: String, val answer: String, val status: String, val studentId: String, val batchId: String, val feedback: String, val createdAtMillis: Long = 0L)
@@ -501,16 +501,38 @@ private object Repository {
             .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
-    fun observeChat(batchId: String, done: (List<ChatItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
+    fun deleteChatForMe(uid: String, messageId: String, done: (String?) -> Unit) {
+        db.collection("batchChats").document(messageId)
+            .update("hiddenFor", FieldValue.arrayUnion(uid))
+            .addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.localizedMessage ?: "Could not hide message") }
+    }
+
+    fun deleteChatForEveryone(messageId: String, done: (String?) -> Unit) {
+        db.collection("batchChats").document(messageId).update(mapOf(
+            "text" to "This message was deleted",
+            "deleted" to true,
+            "deletedBy" to (auth.currentUser?.uid ?: ""),
+            "deletedAt" to FieldValue.serverTimestamp()
+        )).addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.localizedMessage ?: "Could not delete message for everyone") }
+    }
+
+    fun observeChat(batchId: String, currentUid: String, done: (List<ChatItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
         return db.collection("batchChats").whereEqualTo("batchId", batchId)
             .orderBy("createdAt", Query.Direction.ASCENDING).limit(150)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Chat unavailable")
-                else done(snapshot?.documents?.map { d ->
+                else done(snapshot?.documents?.filter { d ->
+                    val hiddenFor = (d.get("hiddenFor") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                    currentUid !in hiddenFor
+                }?.map { d ->
                     val time = d.getTimestamp("createdAt")?.toDate()?.let {
                         SimpleDateFormat("hh:mm a", Locale.getDefault()).format(it)
                     } ?: ""
-                    ChatItem(d.id, d.getString("name") ?: "Member", d.getString("text") ?: "", time)
+                    ChatItem(d.id, d.getString("name") ?: "Member",
+                        d.getString("text") ?: "", time, d.getString("uid") ?: "",
+                        d.getBoolean("deleted") == true)
                 } ?: emptyList())
             }
     }
@@ -1733,6 +1755,8 @@ private fun CommunityScreen(profile: Profile) {
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var batchMenu by remember { mutableStateOf(false) }
+    var messageMenu by remember { mutableStateOf<ChatItem?>(null) }
+    var pendingDelete by remember { mutableStateOf<Pair<ChatItem, Boolean>?>(null) }
     DisposableEffect(profile.uid, profile.role) {
         val listener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
@@ -1745,7 +1769,7 @@ private fun CommunityScreen(profile: Profile) {
             messages = emptyList()
             onDispose { }
         } else {
-            val listener = Repository.observeChat(selectedBatchId, { messages = it }, { error = it })
+            val listener = Repository.observeChat(selectedBatchId, profile.uid, { messages = it }, { error = it })
             onDispose { listener.remove() }
         }
     }
@@ -1767,6 +1791,27 @@ private fun CommunityScreen(profile: Profile) {
                 }
             }
         }
+        val deleteTarget = pendingDelete
+        if (deleteTarget != null) {
+            AlertDialog(
+                onDismissRequest = { pendingDelete = null },
+                title = { Text(if (deleteTarget.second) "Delete for everyone?" else "Delete for me?") },
+                text = { Text(if (deleteTarget.second) "This message will no longer be visible to anyone in this batch." else "This message will be hidden only from your chat.") },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val (item, everyone) = deleteTarget
+                        if (everyone) Repository.deleteChatForEveryone(item.id) { result ->
+                            if (result != null) error = result
+                            pendingDelete = null
+                        } else Repository.deleteChatForMe(profile.uid, item.id) { result ->
+                            if (result != null) error = result
+                            pendingDelete = null
+                        }
+                    }) { Text("Delete") }
+                },
+                dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
+            )
+        }
         if (selectedBatchId.isBlank()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 Text("No assigned batch is available for chat.")
@@ -1774,10 +1819,30 @@ private fun CommunityScreen(profile: Profile) {
         } else {
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 items(messages) { message ->
+                    var menuOpen by remember(message.id) { mutableStateOf(false) }
                     Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(message.name + " • " + message.time, fontWeight = FontWeight.Bold)
-                            Text(message.message)
+                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Text(message.name + " • " + message.time, Modifier.weight(1f), fontWeight = FontWeight.Bold)
+                                Box {
+                                    IconButton(onClick = { menuOpen = true }) {
+                                        Icon(Icons.Default.MoreVert, contentDescription = "Message options")
+                                    }
+                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                        DropdownMenuItem(text = { Text("Delete for me") }, onClick = {
+                                            menuOpen = false
+                                            pendingDelete = message to false
+                                        })
+                                        if (!message.deleted && (message.uid == profile.uid || profile.role == "admin" || profile.role == "teacher")) {
+                                            DropdownMenuItem(text = { Text("Delete for everyone") }, onClick = {
+                                                menuOpen = false
+                                                pendingDelete = message to true
+                                            })
+                                        }
+                                    }
+                                }
+                            }
+                            Text(message.message, color = if (message.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
                         }
                     }
                 }
