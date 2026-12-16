@@ -32,6 +32,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.Timestamp
+import com.google.firebase.functions.FirebaseFunctions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -298,6 +299,32 @@ private object Repository {
             "teacherIds" to emptyList<String>(), "studentIds" to emptyList<String>(),
             "createdAt" to FieldValue.serverTimestamp()
         )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
+    fun deleteBatch(batch: BatchItem, done: (String?) -> Unit) {
+        db.collection("users").whereArrayContains("batchIds", batch.id).get()
+            .addOnSuccessListener { snapshot ->
+                val chunks = snapshot.documents.chunked(400)
+                fun commitChunk(index: Int) {
+                    if (index >= chunks.size) {
+                        db.collection("batches").document(batch.id).delete()
+                            .addOnSuccessListener { done(null) }
+                            .addOnFailureListener { done(it.localizedMessage ?: "Could not delete batch") }
+                        return
+                    }
+                    val write = db.batch()
+                    chunks[index].forEach { doc -> write.update(doc.reference, "batchIds", FieldValue.arrayRemove(batch.id)) }
+                    write.commit().addOnSuccessListener { commitChunk(index + 1) }
+                        .addOnFailureListener { done(it.localizedMessage ?: "Could not update memberships") }
+                }
+                commitChunk(0)
+            }.addOnFailureListener { done(it.localizedMessage ?: "Could not load batch members") }
+    }
+
+    fun deleteContent(collection: String, id: String, done: (String?) -> Unit) {
+        db.collection(collection).document(id).delete()
+            .addOnSuccessListener { done(null) }
+            .addOnFailureListener { done(it.localizedMessage ?: "Could not delete item") }
     }
 
     fun observeFeed(collection: String, profile: Profile, batchId: String, done: (List<FeedItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
@@ -954,10 +981,13 @@ private fun BatchScreen(profile: Profile) {
                     Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(Modifier.width(12.dp))
-                        Column {
+                        Column(Modifier.weight(1f)) {
                             Text(batch.name, fontWeight = FontWeight.Bold)
                             if (batch.course.isNotBlank()) Text(batch.course, style = MaterialTheme.typography.bodySmall)
                         }
+                        if (profile.role == "admin") TextButton(onClick = {
+                            Repository.deleteBatch(batch) { result -> if (result != null) error = result }
+                        }) { Text("Delete") }
                     }
                 }
             }
@@ -1161,7 +1191,12 @@ private fun FeedScreen(page: String, profile: Profile) {
                             Text(item.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             Text(item.description)
                             if (item.url.isNotBlank()) Text(item.url, style = MaterialTheme.typography.bodySmall)
-                            if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                                if (page == "Assignments" && profile.role == "student") TextButton(onClick = { submitting = item }) { Text("Submit answer") }
+                                if (profile.role == "admin") TextButton(onClick = {
+                                    Repository.deleteContent(collection, item.id) { result -> if (result != null) error = result }
+                                }) { Text("Delete") }
+                            }
                         }
                     }
                 }
@@ -1447,6 +1482,9 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
                                 Text("Students can join after the teacher starts the meeting.",
                                     style = MaterialTheme.typography.bodySmall)
                             }
+                            if (profile.role == "admin") TextButton(onClick = {
+                                Repository.deleteContent("meetings", meeting.id) { result -> if (result != null) error = result }
+                            }) { Text("Delete meeting") }
                         }
                     }
                 }
@@ -1794,6 +1832,14 @@ private fun UserManagement() {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("role", role)
                                             .addOnFailureListener { error = it.localizedMessage ?: "Role update failed" }
+                                    })
+                                }
+                                if (user.uid != Repository.auth.currentUser?.uid) {
+                                    DropdownMenuItem(text = { Text("Delete user") }, onClick = {
+                                        expanded = false
+                                        FirebaseFunctions.getInstance().getHttpsCallable("adminDeleteUser")
+                                            .call(mapOf("uid" to user.uid))
+                                            .addOnFailureListener { error = it.localizedMessage ?: "Delete failed. Deploy adminDeleteUser first." }
                                     })
                                 }
                             }
