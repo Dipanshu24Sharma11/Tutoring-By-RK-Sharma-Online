@@ -87,7 +87,7 @@ private data class MeetingItem(
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String)
 private data class BatchItem(val id: String, val name: String, val course: String)
 private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
-private data class SubmissionItem(val id: String, val title: String, val answer: String, val status: String, val studentId: String, val batchId: String, val feedback: String)
+private data class SubmissionItem(val id: String, val title: String, val answer: String, val status: String, val studentId: String, val batchId: String, val feedback: String, val createdAtMillis: Long = 0L)
 
 private object Repository {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -388,26 +388,74 @@ private object Repository {
             "updatedAt" to FieldValue.serverTimestamp()
         )
         db.collection("submissions").add(data)
-            .addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
-    }
-
-    fun observeSubmissions(profile: Profile, done: (List<SubmissionItem>) -> Unit,
+            .addOnSuccessListener { done(null) }.addOnFailureListener { don    fun observeSubmissions(profile: Profile, done: (List<SubmissionItem>) -> Unit,
                            fail: (String) -> Unit): ListenerRegistration? {
         val base = db.collection("submissions")
-        val query = when {
-            profile.role == "admin" -> base
-            profile.role == "student" -> base.whereEqualTo("studentId", profile.uid)
-            profile.batchIds.isNotEmpty() -> base.whereIn("batchId", profile.batchIds.take(30))
-            else -> null
-        } ?: return null
-        return query.orderBy("createdAt", Query.Direction.DESCENDING).addSnapshotListener { snapshot, error ->
-            if (error != null) fail(error.localizedMessage ?: "Unable to load submissions")
-            else done(snapshot?.documents?.map { d ->
-                SubmissionItem(d.id, d.getString("assignmentTitle") ?: "Assignment",
-                    d.getString("answer") ?: "", d.getString("status") ?: "submitted",
-                    d.getString("studentId") ?: "", d.getString("batchId") ?: "",
-                    d.getString("feedback") ?: "")
-            } ?: emptyList())
+
+        fun toItem(d: com.google.firebase.firestore.DocumentSnapshot): SubmissionItem {
+            return SubmissionItem(
+                d.id,
+                d.getString("assignmentTitle") ?: "Assignment",
+                d.getString("answer") ?: "",
+                d.getString("status") ?: "submitted",
+                d.getString("studentId") ?: "",
+                d.getString("batchId") ?: "",
+                d.getString("feedback") ?: "",
+                d.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+            )
+        }
+
+        if (profile.role == "admin") {
+            return base.orderBy("createdAt", Query.Direction.DESCENDING)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) fail(error.localizedMessage ?: "Unable to load submissions")
+                    else done(snapshot?.documents?.map(::toItem) ?: emptyList())
+                }
+        }
+
+        if (profile.role == "student") {
+            return base.whereEqualTo("studentId", profile.uid)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) fail(error.localizedMessage ?: "Unable to load submissions")
+                    else done(snapshot?.documents?.map(::toItem) ?: emptyList())
+                }
+        }
+
+        // Query each teacher batch separately. A whereIn query across multiple
+        // batchIds cannot reliably prove the per-document teacher access rule.
+        val batchIds = profile.batchIds.distinct().take(30)
+        if (profile.role != "teacher" || batchIds.isEmpty()) return null
+
+        val listeners = mutableListOf<ListenerRegistration>()
+        val submissionsById = mutableMapOf<String, SubmissionItem>()
+        val lock = Any()
+        batchIds.forEach { batchId ->
+            val listener = base.whereEqualTo("batchId", batchId)
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .addSnapshotListener { snapshot, error ->
+                    if (error != null) {
+                        fail(error.localizedMessage ?: "Unable to load submissions for this batch")
+                    } else {
+                        synchronized(lock) {
+                            submissionsById.entries.removeAll { it.value.batchId == batchId }
+                            snapshot?.documents?.forEach { document ->
+                                val item = toItem(document)
+                                submissionsById[item.id] = item
+                            }
+                            done(submissionsById.values.sortedByDescending { it.createdAtMillis })
+                        }
+                    }
+                }
+            listeners.add(listener)
+        }
+        return object : ListenerRegistration {
+            override fun remove() {
+                listeners.forEach { it.remove() }
+            }
+        }
+    }
+?: emptyList())
         }
     }
 
