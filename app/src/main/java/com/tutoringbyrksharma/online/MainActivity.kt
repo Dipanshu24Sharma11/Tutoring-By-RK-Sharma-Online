@@ -1603,7 +1603,8 @@ private fun TimetableScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> 
         }
         item {
             Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(date),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)            Text(todays.size.toString() + " scheduled classes", style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(todays.size.toString() + " scheduled classes", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
