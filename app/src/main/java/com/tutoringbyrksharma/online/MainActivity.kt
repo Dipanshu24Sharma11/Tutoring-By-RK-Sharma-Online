@@ -814,7 +814,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             when(page) {
                 "Home" -> Dashboard(profile) { page = it }
                 "Classes" -> FeedScreen("Classes", profile)
-                "Assignments" -> FeedScreen("Assignments", profile)
+                "Assignments" -> FeedScreen("Assignments", profile) { page = "Submissions" }
                 "Materials" -> FeedScreen("Materials", profile)
                 "Community" -> CommunityScreen(profile)
                 "Users" -> UserManagement()
@@ -1388,7 +1388,7 @@ private fun AttendanceScreen(profile: Profile) {
 }
 
 @Composable
-private fun FeedScreen(page: String, profile: Profile) {
+private fun FeedScreen(page: String, profile: Profile, onViewSubmissions: (() -> Unit)? = null) {
     val collection = when (page) { "Classes" -> "classes"; "Materials" -> "materials"; "Assignments" -> "assignments"; "Tests" -> "tests"; "Meetings" -> "meetings"; else -> "notices" }
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var selectedBatchId by remember { mutableStateOf("") }
@@ -1418,6 +1418,13 @@ private fun FeedScreen(page: String, profile: Profile) {
         }
     }
     Column(Modifier.fillMaxSize()) {
+        if (page == "Assignments" && profile.role == "teacher" && onViewSubmissions != null) {
+            OutlinedButton(onClick = onViewSubmissions, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+                Icon(Icons.Default.FactCheck, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("View student submissions by batch")
+            }
+        }
         if (batches.isNotEmpty()) {
             var expanded by remember { mutableStateOf(false) }
             Box(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp)) {
@@ -1859,22 +1866,51 @@ private fun SubmissionDialog(profile: Profile, assignment: FeedItem, dismiss: ()
 @Composable
 private fun SubmissionsScreen(profile: Profile) {
     var entries by remember { mutableStateOf<List<SubmissionItem>>(emptyList()) }
+    var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var selectedBatchId by remember { mutableStateOf("") }
+    var batchMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reviewing by remember { mutableStateOf<SubmissionItem?>(null) }
-    DisposableEffect(profile.uid) {
+    DisposableEffect(profile.uid, profile.role) {
+        val batchListener = Repository.observeBatches(profile, { loaded ->
+            batches = loaded
+            if (selectedBatchId.isNotBlank() && loaded.none { it.id == selectedBatchId }) selectedBatchId = ""
+        }, { error = it })
         val listener = Repository.observeSubmissions(profile, { entries = it }, { error = it })
-        onDispose { listener?.remove() }
+        onDispose { batchListener.remove(); listener?.remove() }
     }
+    val visibleEntries = if (selectedBatchId.isBlank()) entries
+        else entries.filter { it.batchId == selectedBatchId }
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Text("Homework submissions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+        if (profile.role == "teacher" || profile.role == "admin") {
+            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (selectedBatchId.isBlank()) "All batches" else batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Selected batch")
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                    DropdownMenuItem(text = { Text("All batches") }, onClick = { selectedBatchId = ""; batchMenu = false })
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) }, onClick = {
+                            selectedBatchId = batch.id
+                            batchMenu = false
+                        })
+                    }
+                }
+            }
+        }
+        Text("${visibleEntries.size} submission(s)", style = MaterialTheme.typography.bodySmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        if (entries.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No submissions yet.")
-        } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            items(entries) { item ->
+        if (visibleEntries.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(if (selectedBatchId.isBlank()) "No submissions yet." else "No submissions in this batch yet.")
+        } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            items(visibleEntries, key = { it.id }) { item ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
                         Text(item.title, fontWeight = FontWeight.Bold)
+                        Text("Batch: " + (batches.firstOrNull { it.id == item.batchId }?.name ?: item.batchId))
+                        Text("Student ID: " + item.studentId)
                         Text("Status: ${item.status}")
                         Text(item.answer)
                         if (item.feedback.isNotBlank()) Text("Feedback: ${item.feedback}")
