@@ -605,12 +605,9 @@ private object Repository {
     }
 
     fun deleteChatForEveryone(messageId: String, done: (String?) -> Unit) {
-        db.collection("batchChats").document(messageId).update(mapOf(
-            "text" to "This message was deleted",
-            "deleted" to true,
-            "deletedBy" to (auth.currentUser?.uid ?: ""),
-            "deletedAt" to FieldValue.serverTimestamp()
-        )).addOnSuccessListener { done(null) }
+        // A real document delete makes the message disappear for every member of the batch.
+        db.collection("batchChats").document(messageId).delete()
+            .addOnSuccessListener { done(null) }
             .addOnFailureListener { done(it.localizedMessage ?: "Could not delete message for everyone") }
     }
 
