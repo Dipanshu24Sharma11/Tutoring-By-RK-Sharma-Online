@@ -32,7 +32,6 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
 import com.google.firebase.Timestamp
-import com.google.firebase.functions.FirebaseFunctions
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -115,6 +114,12 @@ private object Repository {
         db.collection("users").document(uid).get()
             .addOnSuccessListener { doc ->
                 if (doc.exists()) {
+                    val disabled = doc.getBoolean("disabled") == true || doc.getString("status") == "deactivated"
+                    if (disabled) {
+                        auth.signOut()
+                        finish(null, "This account has been deactivated. Contact the administrator.")
+                        return@addOnSuccessListener
+                    }
                     val approved = doc.getBoolean("approved") == true || doc.getString("status") == "approved"
                     val status = if (approved) "approved" else (doc.getString("status") ?: "pending")
                     finish(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
@@ -1878,7 +1883,8 @@ private fun UserManagement() {
         val listener = Repository.db.collection("users").addSnapshotListener { snapshot, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load users"
             else users = snapshot?.documents?.map { d ->
-                val status = if (d.getBoolean("approved") == true || d.getString("status") == "approved") "approved"
+                val status = if (d.getBoolean("disabled") == true || d.getString("status") == "deactivated") "deactivated"
+                    else if (d.getBoolean("approved") == true || d.getString("status") == "approved") "approved"
                     else (d.getString("status") ?: "pending")
                 Profile(d.id, d.getString("name") ?: "", d.getString("email") ?: "",
                     d.getString("role") ?: "student", status,
@@ -1891,7 +1897,7 @@ private fun UserManagement() {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("User Management", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${users.size} registered accounts", style = MaterialTheme.typography.bodySmall)
+                Text("${users.count { it.status != "deactivated" }} active/listed accounts", style = MaterialTheme.typography.bodySmall)
             }
             Button(onClick = { showAddUser = true }) {
                 Icon(Icons.Default.PersonAdd, contentDescription = null)
@@ -1901,7 +1907,7 @@ private fun UserManagement() {
         }
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         LazyColumn(Modifier.weight(1f)) {
-            items(users) { user ->
+            items(users.filter { it.status != "deactivated" }) { user ->
                 var expanded by remember { mutableStateOf(false) }
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1937,8 +1943,8 @@ private fun UserManagement() {
                                             .addOnFailureListener { error = it.localizedMessage ?: "Role update failed" }
                                     })
                                 }
-                                if (user.uid != Repository.auth.currentUser?.uid) {
-                                    DropdownMenuItem(text = { Text("Delete user") }, onClick = {
+                                if (user.uid != Repository.auth.currentUser?.uid && user.status != "deactivated") {
+                                    DropdownMenuItem(text = { Text("Deactivate user") }, onClick = {
                                         expanded = false
                                         deletingUser = user
                                     })
@@ -1993,15 +1999,15 @@ private fun UserManagement() {
     val userToDelete = deletingUser
     if (userToDelete != null) AlertDialog(
         onDismissRequest = { if (!deletingUserBusy) deletingUser = null },
-        title = { Text("Permanently delete user?") },
-        text = { Text("This removes ${userToDelete.name}'s Firebase sign-in account, profile and batch memberships. This cannot be undone.") },
+        title = { Text("Deactivate user?") },
+        text = { Text("${userToDelete.name} will disappear from this list and will no longer be able to use the app. Reactivation will only be possible from Firebase Console.") },
         confirmButton = { TextButton(enabled = !deletingUserBusy, onClick = {
             deletingUserBusy = true
-            FirebaseFunctions.getInstance().getHttpsCallable("adminDeleteUser")
-                .call(mapOf("uid" to userToDelete.uid))
+            Repository.db.collection("users").document(userToDelete.uid)
+                .update(mapOf("status" to "deactivated", "approved" to false, "disabled" to true))
                 .addOnSuccessListener { deletingUserBusy = false; deletingUser = null }
-                .addOnFailureListener { deletingUserBusy = false; error = it.localizedMessage ?: "Delete failed. Deploy the adminDeleteUser function first." }
-        }) { Text(if (deletingUserBusy) "Deleting…" else "Delete permanently") } },
+                .addOnFailureListener { deletingUserBusy = false; error = it.localizedMessage ?: "Could not deactivate user." }
+        }) { Text(if (deletingUserBusy) "Deactivating…" else "Deactivate") } },
         dismissButton = { TextButton(enabled = !deletingUserBusy, onClick = { deletingUser = null }) { Text("Cancel") } }
     )
     if (showAddUser) {
