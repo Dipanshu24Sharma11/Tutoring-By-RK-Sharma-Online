@@ -770,7 +770,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Materials" -> FeedScreen("Materials", profile)
                 "Community" -> CommunityScreen(profile)
                 "Users" -> UserManagement()
-                "More" -> MoreScreen(profile) { page = it }
+                "More" -> MoreScreen(profile, logout) { page = it }
                 "Profile" -> ProfileScreen(profile, onProfileUpdated, logout)
                 "Timetable" -> TimetableScreen(profile) { meeting, asTeacher ->
                     (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
@@ -790,7 +790,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
 }
 
 @Composable
-private fun MoreScreen(profile: Profile, navigate: (String) -> Unit) {
+private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) -> Unit) {
     val entries = buildList {
         add("Profile" to Icons.Default.Person)
         add("Batches" to Icons.Default.Groups)
@@ -819,6 +819,7 @@ private fun MoreScreen(profile: Profile, navigate: (String) -> Unit) {
                 Text(label, Modifier.weight(1f)); Icon(Icons.Default.ChevronRight, null)
             }
         } }
+        item { OutlinedButton(onClick = logout, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(8.dp)); Text("Logout") } }
     }
 }
 
