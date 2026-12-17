@@ -1990,6 +1990,8 @@ private fun SubmissionsScreen(profile: Profile) {
         )
     }
 }
+
+@Composable
 private fun PublishDialog(page: String, profile: Profile, dismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
