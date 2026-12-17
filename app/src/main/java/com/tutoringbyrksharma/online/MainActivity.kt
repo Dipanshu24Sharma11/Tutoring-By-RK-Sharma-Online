@@ -2009,12 +2009,15 @@ private fun CommunityScreen(profile: Profile) {
     var draft by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var batchMenu by remember { mutableStateOf(false) }
-    var messageMenu by remember { mutableStateOf<ChatItem?>(null) }
     var pendingDelete by remember { mutableStateOf<Pair<ChatItem, Boolean>?>(null) }
+    var sending by remember { mutableStateOf(false) }
+
     DisposableEffect(profile.uid, profile.role) {
         val listener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
-            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
+                selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            }
         }, { error = it })
         onDispose { listener.remove() }
     }
@@ -2027,24 +2030,62 @@ private fun CommunityScreen(profile: Profile) {
             onDispose { listener.remove() }
         }
     }
-    Column(Modifier.fillMaxSize().padding(12.dp)) {
-        Text("Community Chat", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text("Choose a batch to open its private chat.", style = MaterialTheme.typography.labelSmall)
-        Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-            OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth(), enabled = batches.isNotEmpty()) {
-                Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch")
-            }
-            DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
-                batches.forEach { batch ->
-                    DropdownMenuItem(text = { Text(batch.name) }, onClick = {
-                        selectedBatchId = batch.id
-                        messages = emptyList()
-                        error = ""
-                        batchMenu = false
-                    })
+
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Card(
+            Modifier.fillMaxWidth(),
+            shape = MaterialTheme.shapes.extraLarge,
+            colors = CardDefaults.cardColors(containerColor = Color(0xFF29236F)),
+            elevation = CardDefaults.cardElevation(defaultElevation = 4.dp)
+        ) {
+            Row(Modifier.fillMaxWidth().padding(17.dp), verticalAlignment = Alignment.CenterVertically) {
+                Surface(shape = MaterialTheme.shapes.large, color = Color(0xFF5146D8)) {
+                    Icon(Icons.Default.Forum, contentDescription = null, tint = Color.White,
+                        modifier = Modifier.padding(12.dp).size(28.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                    Text("Community Chat", style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.ExtraBold, color = Color.White)
+                    Text("Learn together • Share ideas • Stay connected",
+                        style = MaterialTheme.typography.bodySmall, color = Color(0xFFDAD7FF))
+                }
+                Surface(shape = MaterialTheme.shapes.large, color = Color(0xFF423B91)) {
+                    Text("${messages.size}", modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.labelLarge)
                 }
             }
         }
+
+        Spacer(Modifier.height(10.dp))
+        Card(Modifier.fillMaxWidth(), shape = MaterialTheme.shapes.large,
+            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+            Row(Modifier.fillMaxWidth().clickable { batchMenu = true }.padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Groups, null, tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("CURRENT BATCH", style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
+                    Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch",
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                }
+                Icon(Icons.Default.ExpandMore, contentDescription = "Choose batch")
+                DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
+                    batches.forEach { batch ->
+                        DropdownMenuItem(text = { Text(batch.name) },
+                            leadingIcon = { Icon(Icons.Default.Groups, null) },
+                            onClick = {
+                                selectedBatchId = batch.id
+                                messages = emptyList()
+                                error = ""
+                                batchMenu = false
+                            })
+                    }
+                }
+            }
+        }
+
         val deleteTarget = pendingDelete
         if (deleteTarget != null) {
             AlertDialog(
@@ -2066,51 +2107,125 @@ private fun CommunityScreen(profile: Profile) {
                 dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } }
             )
         }
+
         if (selectedBatchId.isBlank()) {
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                Text("No assigned batch is available for chat.")
+                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    Icon(Icons.Default.MarkChatUnread, null, modifier = Modifier.size(54.dp),
+                        tint = MaterialTheme.colorScheme.primary)
+                    Text("Your class community starts here", fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium)
+                    Text("No assigned batch is available for chat.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
             }
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                items(messages) { message ->
-                    var menuOpen by remember(message.id) { mutableStateOf(false) }
-                    Card(Modifier.fillMaxWidth().padding(vertical = 3.dp)) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text(message.name + " • " + message.time, Modifier.weight(1f), fontWeight = FontWeight.Bold)
-                                Box {
-                                    IconButton(onClick = { menuOpen = true }) {
-                                        Icon(Icons.Default.MoreVert, contentDescription = "Message options")
-                                    }
-                                    DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
-                                        DropdownMenuItem(text = { Text("Delete for me") }, onClick = {
-                                            menuOpen = false
-                                            pendingDelete = message to false
-                                        })
-                                        if (!message.deleted && (message.uid == profile.uid || profile.role == "admin" || profile.role == "teacher")) {
-                                            DropdownMenuItem(text = { Text("Delete for everyone") }, onClick = {
-                                                menuOpen = false
-                                                pendingDelete = message to true
-                                            })
-                                        }
+            if (messages.isEmpty()) {
+                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(shape = MaterialTheme.shapes.extraLarge, color = MaterialTheme.colorScheme.primaryContainer) {
+                            Icon(Icons.Default.WavingHand, null, modifier = Modifier.padding(18.dp).size(36.dp),
+                                tint = MaterialTheme.colorScheme.primary)
+                        }
+                        Text("Say hello to your batch!", fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.titleMedium)
+                        Text("Start a helpful conversation with your classmates.",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            } else {
+                LazyColumn(Modifier.weight(1f).fillMaxWidth(),
+                    contentPadding = PaddingValues(vertical = 10.dp, horizontal = 2.dp),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                    items(messages, key = { it.id }) { message ->
+                        val mine = message.uid == profile.uid
+                        var menuOpen by remember(message.id) { mutableStateOf(false) }
+                        Row(Modifier.fillMaxWidth(),
+                            horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+                            verticalAlignment = Alignment.Bottom) {
+                            if (!mine) {
+                                Surface(Modifier.size(34.dp), shape = MaterialTheme.shapes.large,
+                                    color = Color(0xFFE4E1FF)) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(message.name.trim().firstOrNull()?.uppercase() ?: "?",
+                                            color = Color(0xFF5146D8), fontWeight = FontWeight.ExtraBold)
                                     }
                                 }
+                                Spacer(Modifier.width(7.dp))
                             }
-                            Text(message.message, color = if (message.deleted) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface)
+                            Card(Modifier.widthIn(max = 310.dp), shape = MaterialTheme.shapes.large,
+                                colors = CardDefaults.cardColors(containerColor = if (mine) Color(0xFFE8E5FF)
+                                    else MaterialTheme.colorScheme.surfaceVariant),
+                                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(if (mine) "You" else message.name, Modifier.weight(1f),
+                                            color = if (mine) Color(0xFF5146D8) else MaterialTheme.colorScheme.primary,
+                                            style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
+                                        Box {
+                                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
+                                                Icon(Icons.Default.MoreHoriz, contentDescription = "Message options",
+                                                    modifier = Modifier.size(18.dp))
+                                            }
+                                            DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                                                DropdownMenuItem(text = { Text("Delete for me") }, onClick = {
+                                                    menuOpen = false
+                                                    pendingDelete = message to false
+                                                })
+                                                if (!message.deleted && (mine || profile.role == "admin" || profile.role == "teacher")) {
+                                                    DropdownMenuItem(text = { Text("Delete for everyone") }, onClick = {
+                                                        menuOpen = false
+                                                        pendingDelete = message to true
+                                                    })
+                                                }
+                                            }
+                                        }
+                                    }
+                                    Text(message.message,
+                                        color = if (message.deleted) MaterialTheme.colorScheme.onSurfaceVariant
+                                            else MaterialTheme.colorScheme.onSurface,
+                                        style = MaterialTheme.typography.bodyMedium)
+                                    Text(message.time, Modifier.align(Alignment.End),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
                         }
                     }
                 }
             }
-            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                OutlinedTextField(draft, { draft = it }, Modifier.weight(1f), placeholder = { Text("Write a message") }, maxLines = 3)
-                IconButton(enabled = draft.isNotBlank(), onClick = {
-                    val value = draft
-                    Repository.sendMessage(profile, selectedBatchId, value) { result ->
-                        if (result == null) draft = "" else error = result
+
+            if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error,
+                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp))
+            Card(Modifier.fillMaxWidth().padding(top = 5.dp, bottom = 3.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 7.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(value = draft, onValueChange = { draft = it },
+                        modifier = Modifier.weight(1f), placeholder = { Text("Write a message…") },
+                        maxLines = 4, shape = MaterialTheme.shapes.extraLarge)
+                    Spacer(Modifier.width(6.dp))
+                    FilledIconButton(enabled = draft.isNotBlank() && !sending, onClick = {
+                        val value = draft.trim()
+                        if (value.isNotBlank()) {
+                            sending = true
+                            Repository.sendMessage(profile, selectedBatchId, value) { result ->
+                                sending = false
+                                if (result == null) draft = "" else error = result
+                            }
+                        }
+                    }, modifier = Modifier.size(50.dp)) {
+                        if (sending) CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary)
+                        else Icon(Icons.Default.Send, contentDescription = "Send message")
                     }
-                }) { Icon(Icons.Default.Send, "Send") }
+                }
             }
+            Text("Keep it kind and respectful ✨", Modifier.fillMaxWidth().padding(bottom = 2.dp),
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
