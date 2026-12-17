@@ -197,8 +197,7 @@ service cloud.firestore {
       // Batch-scoped learning content. Documents must carry a batchId.
       allow read: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings']
         && resource.data.batchId is string
-        && canReadBatch(resource.data.batchId)
-        && (collection != 'meetings' || resource.data.teacherJoined == true || staffForBatch(resource.data.batchId));
+        && canReadBatch(resource.data.batchId);
       allow read: if collection == 'submissions' && approved()
         && (admin() || assignedTeacher(resource.data.batchId) || resource.data.studentId == request.auth.uid);
       allow create: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings','attendance']
@@ -243,28 +242,14 @@ service cloud.firestore {
       // Members can hide a message only from their own view.
       // Authors may delete their own message for everyone; batch teachers and admins
       // may moderate any message in the batch.
+      // "Delete for me" only appends the current user's UID to hiddenFor.
       allow update: if collection == 'batchChats' && approved()
         && canReadBatch(resource.data.batchId)
-        && (
-          (
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
-            && request.resource.data.hiddenFor is list
-            && request.resource.data.hiddenFor.hasAll(
-              resource.data.hiddenFor is list ? resource.data.hiddenFor : []
-            )
-            && request.auth.uid in request.resource.data.hiddenFor
-          )
-          ||
-          (
-            (resource.data.uid == request.auth.uid || staffForBatch(resource.data.batchId))
-            && resource.data.deleted != true
-            && request.resource.data.text == 'This message was deleted'
-            && request.resource.data.deleted == true
-            && request.resource.data.deletedBy == request.auth.uid
-            && request.resource.data.deletedAt == request.time
-            && request.resource.data.diff(resource.data).affectedKeys()
-              .hasOnly(['text','deleted','deletedBy','deletedAt'])
-          )
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenFor'])
+        && request.resource.data.hiddenFor is list
+        && request.auth.uid in request.resource.data.hiddenFor
+        && request.resource.data.hiddenFor.hasAll(
+          resource.data.hiddenFor is list ? resource.data.hiddenFor : []
         );
       allow delete: if collection == 'batchChats' && approved()
         && canReadBatch(resource.data.batchId)
