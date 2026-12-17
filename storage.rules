@@ -27,6 +27,13 @@ service firebase.storage {
         || (profile().role == 'teacher' && request.auth.uid in batchDoc(batchId).teacherIds)
       );
     }
+    match /profilePhotos/{uid}/{fileName} {
+      allow read: if signedIn() && request.auth.uid == uid;
+      allow write: if approved() && request.auth.uid == uid
+        && request.resource.size > 0
+        && request.resource.size <= 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/(jpeg|png|webp)');
+    }
     match /roomBoards/{batchId}/{meetingId}/{fileName} {
       allow read: if canReadBatch(batchId);
       allow write: if canManageBatch(batchId)
