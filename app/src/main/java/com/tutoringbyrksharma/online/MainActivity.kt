@@ -1,6 +1,10 @@
 package com.tutoringbyrksharma.online
 
 import android.os.Bundle
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import java.io.ByteArrayOutputStream
+import android.util.Base64
 import android.os.Handler
 import android.os.Looper
 import android.content.Context
@@ -10,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,6 +26,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -28,14 +34,13 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
-import com.google.firebase.storage.FirebaseStorage
-import coil.compose.AsyncImage
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -74,7 +79,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList(), val phone: String = "", val cityCode: String = "", val schoolCode: String = "", val photoUrl: String = "")
+private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList(), val phone: String = "", val cityCode: String = "", val schoolCode: String = "", val photoBase64: String = "")
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String, val batchId: String)
 private data class MeetingItem(
     val id: String,
@@ -129,7 +134,7 @@ private object Repository {
                     val status = if (approved) "approved" else (doc.getString("status") ?: "pending")
                     finish(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
                         doc.getString("role") ?: "student", status,
-                        (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList(), doc.getString("phone") ?: "", doc.getString("cityCode") ?: "", doc.getString("schoolCode") ?: "", doc.getString("photoUrl") ?: ""), null)
+                        (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList(), doc.getString("phone") ?: "", doc.getString("cityCode") ?: "", doc.getString("schoolCode") ?: "", doc.getString("photoBase64") ?: ""), null)
                 } else {
                     finish(null, "User profile not found. Ask your administrator for help.")
                 }
@@ -145,16 +150,29 @@ private object Repository {
         )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage ?: "Could not save profile.") }
     }
 
-    fun uploadProfilePhoto(profile: Profile, uri: Uri, done: (String?, String?) -> Unit) {
-        val ref = FirebaseStorage.getInstance().reference.child("profilePhotos/${profile.uid}/avatar")
-        ref.putFile(uri).continueWithTask { task ->
-            if (!task.isSuccessful) throw (task.exception ?: Exception("Photo upload failed."))
-            ref.downloadUrl
-        }.addOnSuccessListener { url ->
-            db.collection("users").document(profile.uid).update("photoUrl", url.toString())
-                .addOnSuccessListener { done(url.toString(), null) }
-                .addOnFailureListener { done(null, it.localizedMessage ?: "Could not save photo URL.") }
-        }.addOnFailureListener { done(null, it.localizedMessage ?: "Photo upload failed.") }
+    fun uploadProfilePhoto(context: Context, profile: Profile, uri: Uri, done: (String?, String?) -> Unit) {
+        try {
+            val source = context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+                ?: throw Exception("Could not read the selected image.")
+            val scale = minOf(1f, 512f / maxOf(source.width, source.height))
+            val bitmap = if (scale < 1f) Bitmap.createScaledBitmap(source,
+                (source.width * scale).toInt().coerceAtLeast(1),
+                (source.height * scale).toInt().coerceAtLeast(1), true) else source
+            val output = ByteArrayOutputStream()
+            var quality = 82
+            do {
+                output.reset()
+                bitmap.compress(Bitmap.CompressFormat.JPEG, quality, output)
+                quality -= 7
+            } while (output.size() > 360 * 1024 && quality >= 40)
+            if (output.size() > 360 * 1024) throw Exception("Please choose a smaller image.")
+            val encoded = Base64.encodeToString(output.toByteArray(), Base64.NO_WRAP)
+            db.collection("users").document(profile.uid).update("photoBase64", encoded)
+                .addOnSuccessListener { done(encoded, null) }
+                .addOnFailureListener { done(null, it.localizedMessage ?: "Could not save profile photo.") }
+        } catch (error: Exception) {
+            done(null, error.localizedMessage ?: "Could not process the selected image.")
+        }
     }
 
     fun signIn(email: String, password: String, done: (String?) -> Unit) {
@@ -785,8 +803,7 @@ private fun MoreScreen(profile: Profile, navigate: (String) -> Unit) {
     LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { Card(Modifier.fillMaxWidth().clickable { navigate("Profile") }) {
             Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (profile.photoUrl.isNotBlank()) AsyncImage(profile.photoUrl, "Profile photo", Modifier.size(56.dp), contentScale = ContentScale.Crop)
-                else Icon(Icons.Default.AccountCircle, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+                ProfileAvatar(profile.photoBase64, 56.dp)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text(profile.name, fontWeight = FontWeight.Bold)
@@ -806,28 +823,43 @@ private fun MoreScreen(profile: Profile, navigate: (String) -> Unit) {
 }
 
 @Composable
+private fun ProfileAvatar(data: String, size: Dp, modifier: Modifier = Modifier) {
+    val bitmap = remember(data) {
+        try {
+            if (data.isBlank()) null else {
+                val bytes = Base64.decode(data, Base64.DEFAULT)
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+            }
+        } catch (_: Exception) { null }
+    }
+    if (bitmap != null) Image(bitmap, contentDescription = "Profile photo",
+        modifier = modifier.size(size), contentScale = ContentScale.Crop)
+    else Icon(Icons.Default.AccountCircle, contentDescription = "Profile photo",
+        modifier = modifier.size(size), tint = MaterialTheme.colorScheme.primary)
+}
+
+@Composable
 private fun ProfileScreen(profile: Profile, onProfileUpdated: (Profile) -> Unit, logout: () -> Unit) {
     var name by remember(profile.uid) { mutableStateOf(profile.name) }
     var phone by remember(profile.uid) { mutableStateOf(profile.phone) }
     var city by remember(profile.uid) { mutableStateOf(profile.cityCode) }
     var school by remember(profile.uid) { mutableStateOf(profile.schoolCode) }
-    var photo by remember(profile.uid) { mutableStateOf(profile.photoUrl) }
+    var photo by remember(profile.uid) { mutableStateOf(profile.photoBase64) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             busy = true
-            Repository.uploadProfilePhoto(profile, uri) { url, error ->
+            Repository.uploadProfilePhoto(LocalContext.current, profile, uri) { encoded, error ->
                 busy = false
-                if (error == null && url != null) { photo = url; onProfileUpdated(profile.copy(photoUrl = url)); message = "Photo updated." }
+                if (error == null && encoded != null) { photo = encoded; onProfileUpdated(profile.copy(photoBase64 = encoded)); message = "Photo updated." }
                 else message = error ?: "Photo upload failed."
             }
         }
     }
     LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         item { Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (photo.isNotBlank()) AsyncImage(photo, "Profile photo", Modifier.size(108.dp).clickable { picker.launch("image/*") }, contentScale = ContentScale.Crop)
-            else Icon(Icons.Default.AccountCircle, null, Modifier.size(108.dp).clickable { picker.launch("image/*") }, tint = MaterialTheme.colorScheme.primary)
+            ProfileAvatar(photo, 108.dp, Modifier.clickable { picker.launch("image/*") })
             TextButton(onClick = { picker.launch("image/*") }, enabled = !busy) { Text("Add / change profile photo") }
         } }
         item { OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
@@ -842,7 +874,7 @@ private fun ProfileScreen(profile: Profile, onProfileUpdated: (Profile) -> Unit,
                 Repository.saveProfile(profile, name, phone, city, school) { error ->
                     busy = false
                     if (error == null) {
-                        onProfileUpdated(profile.copy(name=name.trim(), phone=phone.trim(), cityCode=city.trim(), schoolCode=school.trim(), photoUrl=photo))
+                        onProfileUpdated(profile.copy(name=name.trim(), phone=phone.trim(), cityCode=city.trim(), schoolCode=school.trim(), photoBase64=photo))
                         message = "Profile saved successfully."
                     } else message = error
                 }
