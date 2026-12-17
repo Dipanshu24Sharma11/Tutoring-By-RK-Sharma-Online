@@ -8,6 +8,8 @@ import android.content.Intent
 import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -19,6 +21,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -31,6 +34,8 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.storage.FirebaseStorage
+import coil.compose.AsyncImage
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -69,7 +74,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList())
+private data class Profile(val uid: String, val name: String, val email: String, val role: String, val status: String = "pending", val batchIds: List<String> = emptyList(), val phone: String = "", val cityCode: String = "", val schoolCode: String = "", val photoUrl: String = "")
 private data class FeedItem(val id: String, val title: String, val description: String, val url: String, val batchId: String)
 private data class MeetingItem(
     val id: String,
@@ -124,13 +129,32 @@ private object Repository {
                     val status = if (approved) "approved" else (doc.getString("status") ?: "pending")
                     finish(Profile(uid, doc.getString("name") ?: "Student", doc.getString("email") ?: "",
                         doc.getString("role") ?: "student", status,
-                        (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()), null)
+                        (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList(), doc.getString("phone") ?: "", doc.getString("cityCode") ?: "", doc.getString("schoolCode") ?: "", doc.getString("photoUrl") ?: ""), null)
                 } else {
                     finish(null, "User profile not found. Ask your administrator for help.")
                 }
             }.addOnFailureListener { error ->
                 finish(null, error.localizedMessage ?: "Could not load your user profile. Check Firestore access.")
             }
+    }
+
+    fun saveProfile(profile: Profile, name: String, phone: String, cityCode: String, schoolCode: String, done: (String?) -> Unit) {
+        db.collection("users").document(profile.uid).update(mapOf(
+            "name" to name.trim(), "phone" to phone.trim(), "cityCode" to cityCode.trim(),
+            "schoolCode" to schoolCode.trim(), "updatedAt" to FieldValue.serverTimestamp()
+        )).addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage ?: "Could not save profile.") }
+    }
+
+    fun uploadProfilePhoto(profile: Profile, uri: Uri, done: (String?, String?) -> Unit) {
+        val ref = FirebaseStorage.getInstance().reference.child("profilePhotos/${profile.uid}/avatar")
+        ref.putFile(uri).continueWithTask { task ->
+            if (!task.isSuccessful) throw (task.exception ?: Exception("Photo upload failed."))
+            ref.downloadUrl
+        }.addOnSuccessListener { url ->
+            db.collection("users").document(profile.uid).update("photoUrl", url.toString())
+                .addOnSuccessListener { done(url.toString(), null) }
+                .addOnFailureListener { done(null, it.localizedMessage ?: "Could not save photo URL.") }
+        }.addOnFailureListener { done(null, it.localizedMessage ?: "Photo upload failed.") }
     }
 
     fun signIn(email: String, password: String, done: (String?) -> Unit) {
@@ -625,9 +649,7 @@ private fun TutoringApp() {
                     },
                     onLogout = { Repository.auth.signOut(); profile = null }
                 )
-                else -> MainScreen(profile!!, dark, { dark = !dark }) {
-                    Repository.auth.signOut(); profile = null
-                }
+                else -> MainScreen(profile!!, dark, { dark = !dark }, { updated -> profile = updated }) { Repository.auth.signOut(); profile = null }
             }
         }
     }
@@ -691,50 +713,147 @@ private fun AuthScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit, logout: () -> Unit) {
+private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
+                       onProfileUpdated: (Profile) -> Unit, logout: () -> Unit) {
     val context = LocalContext.current
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = if (profile.role == "admin")
-        listOf("Home", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Attendance", "Users")
-    else
-        listOf("Home", "Timetable", "Batches", "Classes", "Materials", "Assignments", "Tests", "Meetings", "Notices", "Submissions", "Community", "Attendance")
+    val tabs = listOf("Home", "Classes", if (profile.role == "admin") "Materials" else "Assignments",
+        if (profile.role == "admin") "Users" else "Community", "More")
     val staff = profile.role == "admin" || profile.role == "teacher"
-    Scaffold(
-        topBar = { TopAppBar(title = { Column {
-            Text("Tutoring By R K Sharma", fontWeight = FontWeight.Bold)
-            Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
-        } }, actions = {
-            IconButton(onClick = toggleTheme) { Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Theme") }
-            IconButton(onClick = logout) { Icon(Icons.Default.Logout, "Sign out") }
-        }) },
-        floatingActionButton = {
-            if (staff && page in listOf("Classes", "Materials", "Assignments", "Tests", "Notices"))
-                FloatingActionButton(onClick = { publishDialog = true }) { Icon(Icons.Default.Add, "Add") }
-        }
-    ) { padding ->
-        Column(Modifier.padding(padding).fillMaxSize()) {
-            ScrollableTabRow(selectedTabIndex = tabs.indexOf(page).coerceAtLeast(0)) {
-                tabs.forEach { tab -> Tab(selected = page == tab, onClick = { page = tab }, text = { Text(tab) }) }
+    Scaffold(topBar = { TopAppBar(title = { Column {
+        Text("Tutoring By R K Sharma", fontWeight = FontWeight.Bold)
+        Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+    } }, actions = { IconButton(onClick = toggleTheme) {
+        Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Theme")
+    } }) }, bottomBar = {
+        NavigationBar { tabs.forEach { tab ->
+            val icon = when(tab) {
+                "Home" -> Icons.Default.Home
+                "Classes" -> Icons.Default.School
+                "Materials" -> Icons.Default.MenuBook
+                "Assignments" -> Icons.Default.Assignment
+                "Users" -> Icons.Default.People
+                "Community" -> Icons.Default.Forum
+                else -> Icons.Default.MoreHoriz
             }
-            when (page) {
-                "Home" -> Dashboard(profile) { destination -> page = destination }
+            NavigationBarItem(selected = page == tab || (tab == "More" && page in listOf("Profile","Batches","Timetable","Tests","Meetings","Notices","Attendance","Submissions")),
+                onClick = { page = tab }, icon = { Icon(icon, tab) }, label = { Text(tab) })
+        } }
+    }, floatingActionButton = {
+        if (staff && page in listOf("Classes","Materials","Assignments","Tests","Notices"))
+            FloatingActionButton(onClick = { publishDialog = true }) { Icon(Icons.Default.Add, "Add") }
+    }) { padding ->
+        Box(Modifier.padding(padding).fillMaxSize()) {
+            when(page) {
+                "Home" -> Dashboard(profile) { page = it }
+                "Classes" -> FeedScreen("Classes", profile)
+                "Assignments" -> FeedScreen("Assignments", profile)
+                "Materials" -> FeedScreen("Materials", profile)
+                "Community" -> CommunityScreen(profile)
+                "Users" -> UserManagement()
+                "More" -> MoreScreen(profile) { page = it }
+                "Profile" -> ProfileScreen(profile, onProfileUpdated, logout)
                 "Timetable" -> TimetableScreen(profile) { meeting, asTeacher ->
                     (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
                 }
                 "Batches" -> BatchScreen(profile)
-                "Community" -> CommunityScreen(profile)
                 "Submissions" -> SubmissionsScreen(profile)
                 "Attendance" -> AttendanceScreen(profile)
-                "Users" -> UserManagement()
                 "Meetings" -> MeetingScreen(profile) { meeting, asTeacher ->
                     (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
                 }
-                else -> FeedScreen(page, profile)
+                "Tests", "Notices" -> FeedScreen(page, profile)
+                else -> Dashboard(profile) { page = it }
             }
         }
     }
     if (publishDialog) PublishDialog(page.lowercase(), profile) { publishDialog = false }
+}
+
+@Composable
+private fun MoreScreen(profile: Profile, navigate: (String) -> Unit) {
+    val entries = buildList {
+        add("Profile" to Icons.Default.Person)
+        add("Batches" to Icons.Default.Groups)
+        if (profile.role != "admin") add("Timetable" to Icons.Default.CalendarMonth)
+        add("Tests" to Icons.Default.Quiz); add("Meetings" to Icons.Default.VideoCall)
+        add("Notices" to Icons.Default.Notifications); add("Attendance" to Icons.Default.EventAvailable)
+        if (profile.role == "teacher") add("Submissions" to Icons.Default.FactCheck)
+        if (profile.role == "admin") add("Users" to Icons.Default.People)
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Card(Modifier.fillMaxWidth().clickable { navigate("Profile") }) {
+            Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (profile.photoUrl.isNotBlank()) AsyncImage(profile.photoUrl, "Profile photo", Modifier.size(56.dp), contentScale = ContentScale.Crop)
+                else Icon(Icons.Default.AccountCircle, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.primary)
+                Spacer(Modifier.width(12.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(profile.name, fontWeight = FontWeight.Bold)
+                    Text(profile.email, style = MaterialTheme.typography.bodySmall)
+                    Text("View profile", color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.labelMedium)
+                }
+                Icon(Icons.Default.ChevronRight, null)
+            }
+        } }
+        items(entries) { (label, icon) -> Card(Modifier.fillMaxWidth().clickable { navigate(label) }) {
+            Row(Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, null, tint = MaterialTheme.colorScheme.primary); Spacer(Modifier.width(14.dp))
+                Text(label, Modifier.weight(1f)); Icon(Icons.Default.ChevronRight, null)
+            }
+        } }
+    }
+}
+
+@Composable
+private fun ProfileScreen(profile: Profile, onProfileUpdated: (Profile) -> Unit, logout: () -> Unit) {
+    var name by remember(profile.uid) { mutableStateOf(profile.name) }
+    var phone by remember(profile.uid) { mutableStateOf(profile.phone) }
+    var city by remember(profile.uid) { mutableStateOf(profile.cityCode) }
+    var school by remember(profile.uid) { mutableStateOf(profile.schoolCode) }
+    var photo by remember(profile.uid) { mutableStateOf(profile.photoUrl) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf("") }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            busy = true
+            Repository.uploadProfilePhoto(profile, uri) { url, error ->
+                busy = false
+                if (error == null && url != null) { photo = url; onProfileUpdated(profile.copy(photoUrl = url)); message = "Photo updated." }
+                else message = error ?: "Photo upload failed."
+            }
+        }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        item { Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            if (photo.isNotBlank()) AsyncImage(photo, "Profile photo", Modifier.size(108.dp).clickable { picker.launch("image/*") }, contentScale = ContentScale.Crop)
+            else Icon(Icons.Default.AccountCircle, null, Modifier.size(108.dp).clickable { picker.launch("image/*") }, tint = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = { picker.launch("image/*") }, enabled = !busy) { Text("Add / change profile photo") }
+        } }
+        item { OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+        item { OutlinedTextField(profile.email, {}, label = { Text("Email (cannot be changed)") }, modifier = Modifier.fillMaxWidth(), enabled = false, singleLine = true) }
+        item { OutlinedTextField(phone, { phone = it }, label = { Text("Mobile number") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+        item { OutlinedTextField(city, { city = it }, label = { Text("City Code") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+        item { OutlinedTextField(school, { school = it }, label = { Text("School Code") }, modifier = Modifier.fillMaxWidth(), singleLine = true) }
+        item {
+            if (message.isNotBlank()) Text(message)
+            Button(onClick = {
+                busy = true
+                Repository.saveProfile(profile, name, phone, city, school) { error ->
+                    busy = false
+                    if (error == null) {
+                        onProfileUpdated(profile.copy(name=name.trim(), phone=phone.trim(), cityCode=city.trim(), schoolCode=school.trim(), photoUrl=photo))
+                        message = "Profile saved successfully."
+                    } else message = error
+                }
+            }, enabled = !busy && name.isNotBlank(), modifier = Modifier.fillMaxWidth()) {
+                if (busy) CircularProgressIndicator(Modifier.size(18.dp)) else Text("Save Profile")
+            }
+        }
+        item { OutlinedButton(onClick = logout, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Default.Logout, null); Spacer(Modifier.width(8.dp)); Text("Logout")
+        } }
+    }
 }
 
 @Composable
