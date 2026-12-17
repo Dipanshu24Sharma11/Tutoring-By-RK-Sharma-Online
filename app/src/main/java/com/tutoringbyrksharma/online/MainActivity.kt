@@ -98,7 +98,7 @@ private data class MeetingItem(
 private data class ChatItem(val id: String, val name: String, val message: String, val time: String, val uid: String, val deleted: Boolean = false)
 private data class BatchItem(val id: String, val name: String, val course: String)
 private data class AttendanceItem(val id: String, val batchId: String, val date: String, val status: String)
-private data class SubmissionItem(val id: String, val title: String, val answer: String, val status: String, val studentId: String, val batchId: String, val feedback: String, val createdAtMillis: Long = 0L)
+private data class SubmissionItem(val id: String, val title: String, val assignmentId: String, val answer: String, val status: String, val studentId: String, val studentName: String, val batchId: String, val feedback: String, val createdAtMillis: Long = 0L)
 
 private object Repository {
     val auth: FirebaseAuth = FirebaseAuth.getInstance()
@@ -504,6 +504,7 @@ private object Repository {
         val data = mapOf(
             "batchId" to assignment.batchId,
             "studentId" to profile.uid,
+            "studentName" to profile.name,
             "assignmentId" to assignment.id,
             "assignmentTitle" to assignment.title,
             "answer" to answer.trim(),
@@ -524,9 +525,11 @@ private object Repository {
             return SubmissionItem(
                 d.id,
                 d.getString("assignmentTitle") ?: "Assignment",
+                d.getString("assignmentId") ?: "",
                 d.getString("answer") ?: "",
                 d.getString("status") ?: "submitted",
                 d.getString("studentId") ?: "",
+                d.getString("studentName") ?: "",
                 d.getString("batchId") ?: "",
                 d.getString("feedback") ?: "",
                 d.getTimestamp("createdAt")?.toDate()?.time ?: 0L
@@ -1865,34 +1868,73 @@ private fun SubmissionDialog(profile: Profile, assignment: FeedItem, dismiss: ()
 private fun SubmissionsScreen(profile: Profile) {
     var entries by remember { mutableStateOf<List<SubmissionItem>>(emptyList()) }
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
+    var assignments by remember { mutableStateOf<List<FeedItem>>(emptyList()) }
     var selectedBatchId by remember { mutableStateOf("") }
+    var selectedAssignmentId by remember { mutableStateOf("") }
     var batchMenu by remember { mutableStateOf(false) }
+    var assignmentMenu by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var reviewing by remember { mutableStateOf<SubmissionItem?>(null) }
-    DisposableEffect(profile.uid, profile.role) {
+    DisposableEffect(profile.uid, profile.role, profile.batchIds) {
         val batchListener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
             if (selectedBatchId.isNotBlank() && loaded.none { it.id == selectedBatchId }) selectedBatchId = ""
         }, { error = it })
-        val listener = Repository.observeSubmissions(profile, { entries = it }, { error = it })
-        onDispose { batchListener.remove(); listener?.remove() }
+        val submissionListener = Repository.observeSubmissions(profile, { entries = it }, { error = it })
+        val assignmentListeners = mutableListOf<ListenerRegistration>()
+        val assignmentMap = mutableMapOf<String, FeedItem>()
+        fun refreshAssignments() { assignments = assignmentMap.values.sortedBy { it.title.lowercase() } }
+        if (profile.role == "admin") {
+            assignmentListeners.add(Repository.observeFeed("assignments", profile, "", { loaded ->
+                assignmentMap.clear(); loaded.forEach { assignmentMap[it.id] = it }; refreshAssignments()
+            }, { error = it }))
+        } else {
+            profile.batchIds.distinct().take(30).forEach { batchId ->
+                assignmentListeners.add(Repository.observeFeed("assignments", profile, batchId, { loaded ->
+                    synchronized(assignmentMap) {
+                        assignmentMap.entries.removeAll { it.value.batchId == batchId }
+                        loaded.forEach { assignmentMap[it.id] = it }
+                        refreshAssignments()
+                    }
+                }, { error = it }))
+            }
+        }
+        onDispose {
+            batchListener.remove()
+            submissionListener?.remove()
+            assignmentListeners.forEach { it.remove() }
+        }
     }
-    val visibleEntries = if (selectedBatchId.isBlank()) entries
-        else entries.filter { it.batchId == selectedBatchId }
+    val batchEntries = if (selectedBatchId.isBlank()) entries else entries.filter { it.batchId == selectedBatchId }
+    val availableAssignments = assignments.filter { selectedBatchId.isBlank() || it.batchId == selectedBatchId }
+    val visibleEntries = batchEntries.filter { selectedAssignmentId.isBlank() || it.assignmentId == selectedAssignmentId }
     Column(Modifier.fillMaxSize().padding(14.dp)) {
         Text("Homework submissions", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
         if (profile.role == "teacher" || profile.role == "admin") {
-            Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
                     Text(if (selectedBatchId.isBlank()) "All batches" else batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Selected batch")
                     Icon(Icons.Default.ArrowDropDown, contentDescription = null)
                 }
                 DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
-                    DropdownMenuItem(text = { Text("All batches") }, onClick = { selectedBatchId = ""; batchMenu = false })
+                    DropdownMenuItem(text = { Text("All batches") }, onClick = { selectedBatchId = ""; selectedAssignmentId = ""; batchMenu = false })
                     batches.forEach { batch ->
                         DropdownMenuItem(text = { Text(batch.name) }, onClick = {
-                            selectedBatchId = batch.id
-                            batchMenu = false
+                            selectedBatchId = batch.id; selectedAssignmentId = ""; batchMenu = false
+                        })
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                OutlinedButton(onClick = { assignmentMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (selectedAssignmentId.isBlank()) "Choose assignment" else availableAssignments.firstOrNull { it.id == selectedAssignmentId }?.title ?: "Selected assignment")
+                    Icon(Icons.Default.ArrowDropDown, contentDescription = null)
+                }
+                DropdownMenu(expanded = assignmentMenu, onDismissRequest = { assignmentMenu = false }) {
+                    DropdownMenuItem(text = { Text("All assignments") }, onClick = { selectedAssignmentId = ""; assignmentMenu = false })
+                    availableAssignments.forEach { assignment ->
+                        DropdownMenuItem(text = { Text(assignment.title) }, onClick = {
+                            selectedAssignmentId = assignment.id; assignmentMenu = false
                         })
                     }
                 }
@@ -1901,17 +1943,18 @@ private fun SubmissionsScreen(profile: Profile) {
         Text("${visibleEntries.size} submission(s)", style = MaterialTheme.typography.bodySmall)
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         if (visibleEntries.isEmpty()) Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            Text(if (selectedBatchId.isBlank()) "No submissions yet." else "No submissions in this batch yet.")
+            Text(if (selectedAssignmentId.isNotBlank()) "No submissions for this assignment yet." else "No submissions yet.")
         } else LazyColumn(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(visibleEntries, key = { it.id }) { item ->
                 Card(Modifier.fillMaxWidth()) {
                     Column(Modifier.padding(14.dp)) {
                         Text(item.title, fontWeight = FontWeight.Bold)
-                        Text("Batch: " + (batches.firstOrNull { it.id == item.batchId }?.name ?: item.batchId))
+                        Text("Student: " + item.studentName.ifBlank { "Name not available" })
                         Text("Student ID: " + item.studentId)
+                        Text("Batch: " + (batches.firstOrNull { it.id == item.batchId }?.name ?: item.batchId))
                         Text("Status: ${item.status}")
                         Text(item.answer)
-                        if (item.feedback.isNotBlank()) Text("Feedback: ${item.feedback}")
+                        if (item.feedback.isNotBlank()) Text("Feedback: " + item.feedback)
                         if (profile.role == "admin" || profile.role == "teacher") {
                             TextButton(onClick = { reviewing = item }) { Text("Review submission") }
                         }
@@ -1922,13 +1965,14 @@ private fun SubmissionsScreen(profile: Profile) {
     }
     val item = reviewing
     if (item != null) {
-        var feedback by remember { mutableStateOf(item.feedback) }
+        var feedback by remember(item.id) { mutableStateOf(item.feedback) }
         var busy by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { if (!busy) reviewing = null },
             title = { Text("Review submission") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(item.studentName.ifBlank { item.studentId })
                     Text(item.answer)
                     OutlinedTextField(feedback, { feedback = it }, label = { Text("Feedback") })
                 }
@@ -1946,8 +1990,6 @@ private fun SubmissionsScreen(profile: Profile) {
         )
     }
 }
-
-@Composable
 private fun PublishDialog(page: String, profile: Profile, dismiss: () -> Unit) {
     var title by remember { mutableStateOf("") }
     var subject by remember { mutableStateOf("") }
