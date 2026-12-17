@@ -95,6 +95,13 @@ service cloud.firestore {
         && request.resource.data.createdBy == request.auth.uid
         && request.resource.data.batchIds is list
       );
+      allow update: if signedIn() && request.auth.uid == uid && approved()
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.role == resource.data.role
+        && request.resource.data.approved == resource.data.approved
+        && request.resource.data.status == resource.data.status
+        && request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['name','phone','cityCode','schoolCode','photoUrl','updatedAt']);
       allow update, delete: if admin();
     }
 
