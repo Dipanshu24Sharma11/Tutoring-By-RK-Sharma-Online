@@ -844,13 +844,14 @@ private fun ProfileScreen(profile: Profile, onProfileUpdated: (Profile) -> Unit,
     var phone by remember(profile.uid) { mutableStateOf(profile.phone) }
     var city by remember(profile.uid) { mutableStateOf(profile.cityCode) }
     var school by remember(profile.uid) { mutableStateOf(profile.schoolCode) }
+    val context = LocalContext.current
     var photo by remember(profile.uid) { mutableStateOf(profile.photoBase64) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
             busy = true
-            Repository.uploadProfilePhoto(LocalContext.current, profile, uri) { encoded, error ->
+            Repository.uploadProfilePhoto(context, profile, uri) { encoded, error ->
                 busy = false
                 if (error == null && encoded != null) { photo = encoded; onProfileUpdated(profile.copy(photoBase64 = encoded)); message = "Photo updated." }
                 else message = error ?: "Photo upload failed."
