@@ -2107,7 +2107,8 @@ private fun CommunityScreen(profile: Profile) {
                     Text("CURRENT BATCH", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.Bold)
                     Text(batches.firstOrNull { it.id == selectedBatchId }?.name ?: "Select batch",
-                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+                        style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface)
                 }
                 Icon(Icons.Default.ExpandMore, contentDescription = "Choose batch")
                 DropdownMenu(expanded = batchMenu, onDismissRequest = { batchMenu = false }) {
@@ -2193,19 +2194,19 @@ private fun CommunityScreen(profile: Profile) {
                                 Spacer(Modifier.width(7.dp))
                             }
                             Card(Modifier.widthIn(max = 310.dp), shape = MaterialTheme.shapes.large,
-                                colors = CardDefaults.cardColors(containerColor = if (mine) Color(0xFFE8E5FF)
+                                colors = CardDefaults.cardColors(containerColor = if (mine) MaterialTheme.colorScheme.primaryContainer
                                     else MaterialTheme.colorScheme.surfaceVariant),
                                 elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)) {
                                 Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(if (mine) "You" else message.name, Modifier.weight(1f),
-                                            color = if (mine) Color(0xFF5146D8) else MaterialTheme.colorScheme.primary,
+                                            color = if (mine) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary,
                                             style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                                         Box {
                                             IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(28.dp)) {
                                                 Icon(Icons.Default.MoreHoriz, contentDescription = "Message options",
-                                                    modifier = Modifier.size(18.dp))
+                                                    modifier = Modifier.size(18.dp), tint = MaterialTheme.colorScheme.onSurface)
                                             }
                                             DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                                                 DropdownMenuItem(text = { Text("Delete for me") }, onClick = {
@@ -2223,7 +2224,8 @@ private fun CommunityScreen(profile: Profile) {
                                     }
                                     Text(message.message,
                                         color = if (message.deleted) MaterialTheme.colorScheme.onSurfaceVariant
-                                            else MaterialTheme.colorScheme.onSurface,
+                                            else if (mine) MaterialTheme.colorScheme.onPrimaryContainer
+                                            else MaterialTheme.colorScheme.onSurfaceVariant,
                                         style = MaterialTheme.typography.bodyMedium)
                                     Text(message.time, Modifier.align(Alignment.End),
                                         style = MaterialTheme.typography.labelSmall,
