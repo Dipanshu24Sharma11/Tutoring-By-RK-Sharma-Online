@@ -6,8 +6,8 @@ service cloud.firestore {
     function approved() {
       return signedIn()
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && userDoc(request.auth.uid).disabled != true
-        && userDoc(request.auth.uid).status != 'deactivated'
+        && (!('disabled' in userDoc(request.auth.uid)) || userDoc(request.auth.uid).disabled != true)
+        && (!('status' in userDoc(request.auth.uid)) || userDoc(request.auth.uid).status != 'deactivated')
         && (
           userDoc(request.auth.uid).approved == true
           || userDoc(request.auth.uid).status == 'approved'
