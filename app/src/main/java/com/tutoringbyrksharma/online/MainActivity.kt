@@ -797,8 +797,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
         NavigationBar { tabs.forEach { tab ->
             val icon = when(tab) {
                 "Home" -> Icons.Default.Home
-                "Classes" -> Icons.Default.School
-                "Materials" -> Icons.Default.MenuBook
+                "Classes" -> Icons.Default.School                "Materials" -> Icons.Default.MenuBook
                 "Assignments" -> Icons.Default.Assignment
                 "Users" -> Icons.Default.People
                 "Community" -> Icons.Default.Forum
@@ -1597,8 +1596,7 @@ private fun TimetableScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> 
         }
         item {
             Text(SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(date),
-                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(todays.size.toString() + " scheduled classes", style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)            Text(todays.size.toString() + " scheduled classes", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
@@ -2086,6 +2084,7 @@ private fun UserManagement() {
     var users by remember { mutableStateOf<List<Profile>>(emptyList()) }
     var error by remember { mutableStateOf("") }
     var showAddUser by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var assigningUser by remember { mutableStateOf<Profile?>(null) }
     var deletingUser by remember { mutableStateOf<Profile?>(null) }
@@ -2119,9 +2118,36 @@ private fun UserManagement() {
                 Text("Add User")
             }
         }
+        OutlinedTextField(
+            value = searchQuery,
+            onValueChange = { searchQuery = it },
+            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 6.dp),
+            singleLine = true,
+            placeholder = { Text("Search users by name, email, or role") },
+            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search users") },
+            trailingIcon = {
+                if (searchQuery.isNotBlank()) {
+                    IconButton(onClick = { searchQuery = "" }) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear search")
+                    }
+                }
+            }
+        )
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        LazyColumn(Modifier.weight(1f)) {
-            items(users.filter { it.status != "deactivated" }) { user ->
+        val visibleUsers = users.filter { user ->
+            user.status != "deactivated" && (
+                searchQuery.isBlank() ||
+                user.name.contains(searchQuery.trim(), ignoreCase = true) ||
+                user.email.contains(searchQuery.trim(), ignoreCase = true) ||
+                user.role.contains(searchQuery.trim(), ignoreCase = true)
+            )
+        }
+        if (visibleUsers.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                Text(if (searchQuery.isBlank()) "No active users found." else "No users match \"$searchQuery\".")
+            }
+        } else LazyColumn(Modifier.weight(1f)) {
+            items(visibleUsers, key = { it.uid }) { user ->
                 var expanded by remember { mutableStateOf(false) }
                 Card(Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
                     Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
