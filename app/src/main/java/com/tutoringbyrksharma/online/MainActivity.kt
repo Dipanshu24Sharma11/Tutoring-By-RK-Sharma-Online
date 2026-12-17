@@ -319,6 +319,55 @@ private object Repository {
         write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
     }
 
+    fun loadBatchTeachers(batchId: String, done: (List<Profile>, String?) -> Unit) {
+        db.collection("batches").document(batchId).get()
+            .addOnSuccessListener { batch ->
+                val ids = (batch.get("teacherIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                if (ids.isEmpty()) { done(emptyList(), null); return@addOnSuccessListener }
+                val profiles = mutableListOf<Profile>()
+                var remaining = ids.size
+                var firstError: String? = null
+                ids.forEach { uid ->
+                    db.collection("users").document(uid).get()
+                        .addOnSuccessListener { doc ->
+                            if (doc.exists() && doc.getString("role") == "teacher") profiles.add(Profile(
+                                uid, doc.getString("name") ?: "Teacher", doc.getString("email") ?: "",
+                                doc.getString("role") ?: "teacher", doc.getString("status") ?: "pending",
+                                (doc.get("batchIds") as? List<*>)?.filterIsInstance<String>() ?: emptyList()
+                            ))
+                            remaining--
+                            if (remaining == 0) done(profiles.sortedBy { it.name.lowercase() }, firstError)
+                        }.addOnFailureListener { error ->
+                            if (firstError == null) firstError = error.localizedMessage
+                            remaining--
+                            if (remaining == 0) done(profiles.sortedBy { it.name.lowercase() }, firstError)
+                        }
+                }
+            }.addOnFailureListener { done(emptyList(), it.localizedMessage) }
+    }
+
+    fun observeTeacherAttendance(batchId: String, date: String, done: (Map<String, String>) -> Unit,
+                                 fail: (String) -> Unit): ListenerRegistration {
+        val sessionId = "${batchId}_${date}"
+        return db.collection("attendance").document(sessionId).collection("teachers")
+            .whereEqualTo("batchId", batchId)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null) fail(error.localizedMessage ?: "Unable to load teacher attendance")
+                else done(snapshot?.documents?.associate { it.id to (it.getString("status") ?: "") } ?: emptyMap())
+            }
+    }
+
+    fun markTeacherAttendance(profile: Profile, batchId: String, date: String, teacherUid: String,
+                              status: String, done: (String?) -> Unit) {
+        val sessionId = "${batchId}_${date}"
+        val row = mapOf("batchId" to batchId, "date" to date, "teacherId" to teacherUid,
+            "status" to status, "markedBy" to profile.uid, "updatedAt" to FieldValue.serverTimestamp())
+        val write = db.batch()
+        write.set(db.collection("attendance").document(sessionId).collection("teachers").document(teacherUid), row)
+        write.set(db.collection("users").document(teacherUid).collection("attendance").document(sessionId), row)
+        write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+    }
+
     fun observeStudentAttendance(uid: String, done: (List<AttendanceItem>) -> Unit,
                                  fail: (String) -> Unit): ListenerRegistration {
         return db.collection("users").document(uid).collection("attendance")
@@ -1222,6 +1271,7 @@ private fun AttendanceScreen(profile: Profile) {
     var selectedBatchId by remember { mutableStateOf("") }
     var batchMenu by remember { mutableStateOf(false) }
     var students by remember { mutableStateOf<List<Profile>>(emptyList()) }
+    var isTeachersBatch by remember { mutableStateOf(false) }
     var attendance by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var history by remember { mutableStateOf<List<AttendanceItem>>(emptyList()) }
     var error by remember { mutableStateOf("") }
@@ -1244,12 +1294,17 @@ private fun AttendanceScreen(profile: Profile) {
                 attendance = emptyMap()
                 onDispose { }
             } else {
-                Repository.loadBatchStudents(selectedBatchId) { loaded, loadError ->
+                val selectedBatch = batches.firstOrNull { it.id == selectedBatchId }
+                isTeachersBatch = selectedBatch?.name?.trim()?.equals("Teachers", ignoreCase = true) == true
+                val loadMembers: (List<Profile>, String?) -> Unit = { loaded, loadError ->
                     students = loaded
                     if (loadError != null) error = loadError
                 }
-                val listener = Repository.observeAttendance(selectedBatchId, today,
-                    { attendance = it }, { error = it })
+                if (isTeachersBatch) Repository.loadBatchTeachers(selectedBatchId, loadMembers)
+                else Repository.loadBatchStudents(selectedBatchId, loadMembers)
+                val listener = if (isTeachersBatch)
+                    Repository.observeTeacherAttendance(selectedBatchId, today, { attendance = it }, { error = it })
+                else Repository.observeAttendance(selectedBatchId, today, { attendance = it }, { error = it })
                 onDispose { listener.remove() }
             }
         }
@@ -1257,7 +1312,7 @@ private fun AttendanceScreen(profile: Profile) {
 
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Text("Attendance", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-        Text(if (profile.role == "student") "Your attendance history" else "Mark attendance • $today",
+        Text(if (profile.role == "student") "Your attendance history" else if (isTeachersBatch) "Teacher attendance • $today" else "Mark attendance • $today",
             style = MaterialTheme.typography.bodySmall)
         if (profile.role == "student") {
             if (history.isEmpty()) Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -1292,7 +1347,7 @@ private fun AttendanceScreen(profile: Profile) {
             if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
             if (students.isEmpty()) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("No students found in this batch.")
+                    Text(if (isTeachersBatch) "No teachers found in the Teachers batch." else "No students found in this batch.")
                 }
             } else LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 items(students) { student ->
@@ -1305,7 +1360,10 @@ private fun AttendanceScreen(profile: Profile) {
                                 Button(enabled = savingUid != student.uid && status != "Present",
                                     onClick = {
                                         savingUid = student.uid
-                                        Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Present") {
+                                        if (isTeachersBatch) Repository.markTeacherAttendance(profile, selectedBatchId, today, student.uid, "Present") {
+                                            savingUid = ""
+                                            if (it != null) error = it
+                                        } else Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Present") {
                                             savingUid = ""
                                             if (it != null) error = it
                                         }
@@ -1313,7 +1371,10 @@ private fun AttendanceScreen(profile: Profile) {
                                 OutlinedButton(enabled = savingUid != student.uid && status != "Absent",
                                     onClick = {
                                         savingUid = student.uid
-                                        Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Absent") {
+                                        if (isTeachersBatch) Repository.markTeacherAttendance(profile, selectedBatchId, today, student.uid, "Absent") {
+                                            savingUid = ""
+                                            if (it != null) error = it
+                                        } else Repository.markAttendance(profile, selectedBatchId, today, student.uid, "Absent") {
                                             savingUid = ""
                                             if (it != null) error = it
                                         }
