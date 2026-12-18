@@ -1,7 +1,7 @@
 name: Native Android Build
 on:
   push:
-    branches: [main]
+    branches: [main, feature/full-native-firebase-integration]
     paths:
       - 'app/**'
       - '*.gradle.kts'

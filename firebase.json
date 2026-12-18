@@ -1,8 +1,19 @@
 {
-  "firestore": { "rules": "firestore.rules" },
+  "firestore": {
+    "rules": "firestore.rules"
+  },
   "hosting": {
     "public": ".",
-    "ignore": ["firebase.json", "firestore.rules", "README.md", ".git/**", "node_modules/**"],
+    "ignore": [
+      "firebase.json",
+      "firestore.rules",
+      "README.md",
+      ".git/**",
+      "node_modules/**"
+    ],
     "cleanUrls": true
+  },
+  "functions": {
+    "source": "functions"
   }
 }
