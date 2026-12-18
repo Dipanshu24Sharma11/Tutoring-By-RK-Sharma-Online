@@ -1,0 +1,17 @@
+{
+  "name": "Tutoring By R K Sharma",
+  "short_name": "Tutoring RK",
+  "description": "Online classes, study materials and student community.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f3f5fb",
+  "theme_color": "#111a30",
+  "icons": [
+    {
+      "src": "/assets/app-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

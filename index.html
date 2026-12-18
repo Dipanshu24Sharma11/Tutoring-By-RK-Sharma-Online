@@ -31,7 +31,7 @@ import {initializeApp} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-
 import {getAuth,onAuthStateChanged,createUserWithEmailAndPassword,signInWithEmailAndPassword,signOut,updateProfile} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
 import {getFirestore,doc,setDoc,getDoc,collection,addDoc,deleteDoc,onSnapshot,query,orderBy,serverTimestamp,limit,updateDoc} from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
 // Paste your Firebase Web App config here. Never put service-account keys in browser code.
-const firebaseConfig={apiKey:"YOUR_API_KEY",authDomain:"YOUR_PROJECT_ID.firebaseapp.com",projectId:"YOUR_PROJECT_ID",appId:"YOUR_APP_ID"};
+const firebaseConfig={apiKey:"AIzaSyA0zzack6BC1kS1Zs9L3fRu3TMM6w7hiVs",authDomain:"tutoring-by-r-k-sharma.firebaseapp.com",projectId:"tutoring-by-r-k-sharma",storageBucket:"tutoring-by-r-k-sharma.firebasestorage.app",messagingSenderId:"849862349585",appId:"1:849862349585:web:817205c032bc928c8232b0",measurementId:"G-RXZVJP6SR5"};
 const configured=Object.values(firebaseConfig).every(v=>v&&!String(v).startsWith("YOUR_"));
 let auth=null,db=null,user=null,role="guest",profile=null,activePage="overview",unsubs=[],currentCollection="";
 const $=id=>document.getElementById(id);

@@ -5,7 +5,9 @@
   "description": "Tutoring By R K Sharma mobile app wrapper",
   "scripts": {
     "build:android": "mkdir -p www && cp index.html www/index.html && cap sync android",
-    "open:android": "cap open android"
+    "open:android": "cap open android",
+    "build:web": "node build-web.mjs",
+    "deploy:web": "npm run build:web && npx firebase-tools deploy --only hosting"
   },
   "dependencies": {
     "@capacitor/android": "^7.4.3",
