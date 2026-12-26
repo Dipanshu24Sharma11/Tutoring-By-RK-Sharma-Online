@@ -1335,7 +1335,9 @@ private fun AttendanceScreen(profile: Profile) {
     DisposableEffect(profile.uid) {
         val batchListener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
-            if (selectedBatchId.isBlank()) selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
+                selectedBatchId = loaded.firstOrNull()?.id ?: ""
+            }
         }, { error = it })
         val historyListener = if (profile.role == "student") Repository.observeStudentAttendance(profile.uid,
             { history = it }, { error = it }) else null
