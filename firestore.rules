@@ -16,6 +16,13 @@ service cloud.firestore {
     function admin() {
       return approved() && userDoc(request.auth.uid).role == 'admin';
     }
+    function isTeachersBatch(batchId) {
+      return exists(/databases/$(database)/documents/batches/$(batchId))
+        && (
+          get(/databases/$(database)/documents/batches/$(batchId)).data.systemType == 'teachers'
+          || get(/databases/$(database)/documents/batches/$(batchId)).data.name == 'Teachers'
+        );
+    }
     function hasBatch(batchId) {
       return approved()
         && exists(/databases/$(database)/documents/batches/$(batchId))
@@ -28,6 +35,7 @@ service cloud.firestore {
                 && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.studentIds)
             ))
           || (userDoc(request.auth.uid).role == 'teacher'
+            && !isTeachersBatch(batchId)
             && (
               (userDoc(request.auth.uid).batchIds is list
                 && batchId in userDoc(request.auth.uid).batchIds)
@@ -40,6 +48,7 @@ service cloud.firestore {
       return approved()
         && userDoc(request.auth.uid).role == 'teacher'
         && exists(/databases/$(database)/documents/batches/$(batchId))
+        && !isTeachersBatch(batchId)
         && (
           (userDoc(request.auth.uid).batchIds is list
             && batchId in userDoc(request.auth.uid).batchIds)
