@@ -77,7 +77,7 @@ service cloud.firestore {
         || admin()
         || (approved()
           && userDoc(request.auth.uid).role == 'teacher'
-          && userDoc(uid).role in ['student','teacher']
+          && userDoc(uid).role == 'student'
           && userDoc(uid).batchIds is list
           && userDoc(request.auth.uid).batchIds is list
           && userDoc(uid).batchIds.hasAny(userDoc(request.auth.uid).batchIds))
