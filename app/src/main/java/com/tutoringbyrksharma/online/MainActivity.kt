@@ -41,6 +41,7 @@ import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import com.google.firebase.firestore.Query
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.Timestamp
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -241,7 +242,9 @@ private object Repository {
                 db.collection("users").document(uid).set(profileData)
                     .addOnSuccessListener {
                         secondaryAuth.signOut()
-                        done(null)
+                        if (requestedRole == "teacher") {
+                            addTeacherToTeachersBatch(uid) { result -> done(result) }
+                        } else done(null)
                     }.addOnFailureListener { error ->
                         secondaryAuth.currentUser?.delete()
                         secondaryAuth.signOut()
@@ -253,6 +256,43 @@ private object Repository {
             }
     }
 
+    private fun isTeachersBatch(name: String?, systemType: String?): Boolean =
+        systemType == "teachers" || name?.trim()?.equals("Teachers", ignoreCase = true) == true
+
+    // Keep one system Teachers batch and keep its membership mirrored on the teacher profile.
+    fun addTeacherToTeachersBatch(uid: String, done: (String?) -> Unit) {
+        db.collection("batches").whereEqualTo("name", "Teachers").limit(1).get()
+            .addOnSuccessListener { snapshot ->
+                val existing = snapshot.documents.firstOrNull()
+                val batchRef = existing?.reference ?: db.collection("batches").document("system_teachers")
+                val batchId = batchRef.id
+                val batchData = hashMapOf<String, Any>(
+                    "name" to "Teachers",
+                    "course" to "Staff",
+                    "systemType" to "teachers",
+                    "teacherIds" to FieldValue.arrayUnion(uid)
+                )
+                if (existing == null) {
+                    batchData["studentIds"] = emptyList<String>()
+                    batchData["createdAt"] = FieldValue.serverTimestamp()
+                }
+                val write = db.batch()
+                write.set(batchRef, batchData, SetOptions.merge())
+                write.set(db.collection("users").document(uid),
+                    mapOf("batchIds" to FieldValue.arrayUnion(batchId)), SetOptions.merge())
+                write.commit().addOnSuccessListener { done(null) }
+                    .addOnFailureListener { done(it.localizedMessage ?: "Could not add teacher to the Teachers batch.") }
+            }.addOnFailureListener { done(it.localizedMessage ?: "Could not find or create the Teachers batch.") }
+    }
+
+    fun setUserRole(user: Profile, newRole: String, done: (String?) -> Unit) {
+        db.collection("users").document(user.uid).update("role", newRole)
+            .addOnSuccessListener {
+                if (newRole == "teacher") addTeacherToTeachersBatch(user.uid, done)
+                else done(null)
+            }.addOnFailureListener { done(it.localizedMessage ?: "Role update failed.") }
+    }
+
     fun observeBatches(profile: Profile, done: (List<BatchItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
         val query = when {
             profile.role == "admin" -> db.collection("batches")
@@ -261,9 +301,15 @@ private object Repository {
         }
         return query.addSnapshotListener { snapshot, error ->
             if (error != null) fail(error.localizedMessage ?: "Unable to load batches")
-            else done(snapshot?.documents?.map { d ->
-                BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "")
-            } ?: emptyList())
+            else {
+                val documents = snapshot?.documents ?: emptyList()
+                val visible = if (profile.role == "teacher")
+                    documents.filterNot { isTeachersBatch(it.getString("name"), it.getString("systemType")) }
+                else documents
+                done(visible.map { d ->
+                    BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "")
+                })
+            }
         }
     }
 
@@ -390,6 +436,10 @@ private object Repository {
     }
 
     fun createBatch(name: String, course: String, done: (String?) -> Unit) {
+        if (name.trim().equals("Teachers", ignoreCase = true)) {
+            done("“Teachers” is a reserved system batch. It is created automatically.")
+            return
+        }
         db.collection("batches").add(mapOf(
             "name" to name.trim(), "course" to course.trim(),
             "teacherIds" to emptyList<String>(), "studentIds" to emptyList<String>(),
@@ -398,6 +448,10 @@ private object Repository {
     }
 
     fun deleteBatch(batch: BatchItem, done: (String?) -> Unit) {
+        if (batch.name.trim().equals("Teachers", ignoreCase = true) || batch.id == "system_teachers") {
+            done("The system Teachers batch cannot be deleted.")
+            return
+        }
         db.collection("users").whereArrayContains("batchIds", batch.id).get()
             .addOnSuccessListener { snapshot ->
                 val chunks = snapshot.documents.chunked(400)
@@ -643,7 +697,9 @@ private object Repository {
         (selectedBatchIds - user.batchIds.toSet()).forEach { id ->
             write.update(db.collection("batches").document(id), field, FieldValue.arrayUnion(user.uid))
         }
-        write.commit().addOnSuccessListener { done(null) }.addOnFailureListener { done(it.localizedMessage) }
+        write.commit().addOnSuccessListener {
+            if (user.role == "teacher") addTeacherToTeachersBatch(user.uid, done) else done(null)
+        }.addOnFailureListener { done(it.localizedMessage) }
     }
 }
 
@@ -2374,8 +2430,9 @@ private fun UserManagement() {
                                 listOf("student", "teacher", "admin").forEach { role ->
                                     DropdownMenuItem(text = { Text("Set role: " + role) }, onClick = {
                                         expanded = false
-                                        Repository.db.collection("users").document(user.uid).update("role", role)
-                                            .addOnFailureListener { error = it.localizedMessage ?: "Role update failed" }
+                                        Repository.setUserRole(user, role) { result ->
+                                            if (result != null) error = result
+                                        }
                                     })
                                 }
                                 if (user.uid != Repository.auth.currentUser?.uid && user.status != "deactivated") {
