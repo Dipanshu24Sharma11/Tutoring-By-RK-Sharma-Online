@@ -185,16 +185,6 @@ service cloud.firestore {
       allow delete: if admin() || assignedTeacher(resource.data.batchId);
     }
     match /users/{uid}/attendance/{recordId} {
-        && request.resource.data.batchId is string
-        && request.resource.data.date is string
-        && request.resource.data.teacherId == teacherUid
-        && request.resource.data.status in ['Present','Absent']
-        && request.resource.data.markedBy == request.auth.uid
-        && exists(/databases/$(database)/documents/batches/$(request.resource.data.batchId))
-        && teacherUid in get(/databases/$(database)/documents/batches/$(request.resource.data.batchId)).data.teacherIds;
-      allow delete: if admin();
-    }
-    match /users/{uid}/attendance/{recordId} {
       // A user can read their own attendance history. Admin/assigned batch staff can write it.
       allow get, list: if approved() && request.auth.uid == uid
         && userDoc(uid).role in ['student','teacher'];
