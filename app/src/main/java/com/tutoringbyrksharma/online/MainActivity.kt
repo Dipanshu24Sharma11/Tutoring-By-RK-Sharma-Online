@@ -679,29 +679,29 @@ private fun TutoringApp() {
         else Repository.getProfile(uid) { value, _ -> profile = value; loading = false }
     }
     val premiumLight = lightColorScheme(
-        primary = Color(0xFF5146D8),
-        onPrimary = Color.White,
-        primaryContainer = Color(0xFFE9E7FF),
-        onPrimaryContainer = Color(0xFF211A73),
-        secondary = Color(0xFF008F87),
-        onSecondary = Color.White,
-        secondaryContainer = Color(0xFFD7F6F0),
-        onSecondaryContainer = Color(0xFF004E49),
-        tertiary = Color(0xFFE18A35),
-        onTertiary = Color.White,
-        tertiaryContainer = Color(0xFFFFE8D1),
-        onTertiaryContainer = Color(0xFF6A3500),
-        background = Color(0xFFF7F7FC),
-        surface = Color(0xFFFFFEFF),
-        surfaceVariant = Color(0xFFF0EFF8)
+        primary = Color(0xFFD6A832),
+        onPrimary = Color(0xFF080808),
+        primaryContainer = Color(0xFF3A2C10),
+        onPrimaryContainer = Color(0xFFFFE6A0),
+        secondary = Color(0xFFB88924),
+        onSecondary = Color(0xFF080808),
+        secondaryContainer = Color(0xFF2A2110),
+        onSecondaryContainer = Color(0xFFF5D77E),
+        tertiary = Color(0xFFF2D27A),
+        onTertiary = Color(0xFF080808),
+        tertiaryContainer = Color(0xFF30240D),
+        onTertiaryContainer = Color(0xFFFFE6A0),
+        background = Color(0xFF080808),
+        surface = Color(0xFF12110E),
+        surfaceVariant = Color(0xFF282115)
     )
     val premiumDark = darkColorScheme(
-        primary = Color(0xFFB8B1FF),
-        secondary = Color(0xFF72D9CD),
-        tertiary = Color(0xFFFFBD82),
-        background = Color(0xFF10111B),
-        surface = Color(0xFF191A27),
-        surfaceVariant = Color(0xFF292A3A)
+        primary = Color(0xFFF0CF72),
+        secondary = Color(0xFFD6A832),
+        tertiary = Color(0xFFFFE3A0),
+        background = Color(0xFF080808),
+        surface = Color(0xFF12110E),
+        surfaceVariant = Color(0xFF282115)
     )
     MaterialTheme(colorScheme = if (dark) premiumDark else premiumLight) {
         Surface(Modifier.fillMaxSize()) {
@@ -775,7 +775,7 @@ private fun AuthScreen(
     Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally) {
         Icon(Icons.Default.School, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
-        Text("Tutoring By R K Sharma", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text("EduConnect", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
         Text(if (registering) "Create your student account" else "Welcome back")
         if (registering) OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(email, { email = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(),
@@ -810,7 +810,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
         if (profile.role == "admin") "Users" else "Community", "More")
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(topBar = { TopAppBar(title = { Column {
-        Text("Tutoring By R K Sharma", fontWeight = FontWeight.Bold)
+        Text("EduConnect", fontWeight = FontWeight.Bold)
         Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
     } }, actions = { IconButton(onClick = toggleTheme) {
         Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Theme")
