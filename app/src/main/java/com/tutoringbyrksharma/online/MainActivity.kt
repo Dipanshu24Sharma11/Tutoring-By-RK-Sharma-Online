@@ -679,31 +679,48 @@ private fun TutoringApp() {
         else Repository.getProfile(uid) { value, _ -> profile = value; loading = false }
     }
     val premiumLight = lightColorScheme(
-        primary = Color(0xFFD6A832),
+        primary = Color(0xFFFFD76A),
         onPrimary = Color(0xFF080808),
         primaryContainer = Color(0xFF3A2C10),
         onPrimaryContainer = Color(0xFFFFE6A0),
-        secondary = Color(0xFFB88924),
+        secondary = Color(0xFFFFC94A),
         onSecondary = Color(0xFF080808),
         secondaryContainer = Color(0xFF2A2110),
-        onSecondaryContainer = Color(0xFFF5D77E),
-        tertiary = Color(0xFFF2D27A),
+        onSecondaryContainer = Color(0xFFFFE6A0),
+        tertiary = Color(0xFFFFE08A),
         onTertiary = Color(0xFF080808),
         tertiaryContainer = Color(0xFF30240D),
         onTertiaryContainer = Color(0xFFFFE6A0),
         background = Color(0xFF080808),
-        surface = Color(0xFF12110E),
-        surfaceVariant = Color(0xFF282115)
+        onBackground = Color(0xFFFFD76A),
+        surface = Color(0xFF121212),
+        onSurface = Color(0xFFFFD76A),
+        surfaceVariant = Color(0xFF242424),
+        onSurfaceVariant = Color(0xFFE8C66A),
+        outline = Color(0xFF806B35)
     )
     val premiumDark = darkColorScheme(
-        primary = Color(0xFFF0CF72),
-        secondary = Color(0xFFD6A832),
-        tertiary = Color(0xFFFFE3A0),
+        primary = Color(0xFFFFD76A),
+        onPrimary = Color(0xFF080808),
+        primaryContainer = Color(0xFF3A2C10),
+        onPrimaryContainer = Color(0xFFFFE6A0),
+        secondary = Color(0xFFFFC94A),
+        onSecondary = Color(0xFF080808),
+        secondaryContainer = Color(0xFF2A2110),
+        onSecondaryContainer = Color(0xFFFFE6A0),
+        tertiary = Color(0xFFFFE08A),
+        onTertiary = Color(0xFF080808),
+        tertiaryContainer = Color(0xFF30240D),
+        onTertiaryContainer = Color(0xFFFFE6A0),
         background = Color(0xFF080808),
-        surface = Color(0xFF12110E),
-        surfaceVariant = Color(0xFF282115)
+        onBackground = Color(0xFFFFD76A),
+        surface = Color(0xFF121212),
+        onSurface = Color(0xFFFFD76A),
+        surfaceVariant = Color(0xFF242424),
+        onSurfaceVariant = Color(0xFFE8C66A),
+        outline = Color(0xFF806B35)
     )
-    MaterialTheme(colorScheme = if (dark) premiumDark else premiumLight) {
+    MaterialTheme(colorScheme = premiumDark) {
         Surface(Modifier.fillMaxSize()) {
             when {
                 loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
