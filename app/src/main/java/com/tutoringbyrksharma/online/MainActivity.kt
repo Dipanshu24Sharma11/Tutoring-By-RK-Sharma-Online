@@ -2521,6 +2521,17 @@ private fun ServiceRequestsScreen(profile: Profile) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(current.getString("message") ?: "")
+                if (staff && (current.getString("category") ?: "").contains("password", ignoreCase = true)) {
+                    Text("Password reset is sent securely by Firebase. Staff cannot view or set the user's password.",
+                        style = MaterialTheme.typography.bodySmall)
+                    OutlinedButton(enabled = !busy && !current.getString("requesterEmail").isNullOrBlank(),
+                        onClick = {
+                            busy = true
+                            Repository.auth.sendPasswordResetEmail(current.getString("requesterEmail")!!.trim())
+                                .addOnSuccessListener { busy = false; error = "Password reset email sent to requester." }
+                                .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Could not send reset email." }
+                        }, modifier = Modifier.fillMaxWidth()) { Text("Send password reset email") }
+                }
                 if (staff) OutlinedTextField(reply, { reply = it }, label = { Text("Reply / resolution") }, minLines = 3)
                 else Text("Status: " + (current.getString("status") ?: "open"))
             }
