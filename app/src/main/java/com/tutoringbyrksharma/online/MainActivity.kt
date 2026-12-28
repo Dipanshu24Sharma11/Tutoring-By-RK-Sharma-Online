@@ -1195,6 +1195,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
                     Text(
                         if (profile.role == "teacher") "Your classroom is ready. Let's make today count."
                         else if (profile.role == "admin") "Your learning platform is ready to manage."
+                        else if (profile.role == "customer_service") "Your support desk is ready to help the EduConnect community."
                         else "Small steps every day lead to big achievements.",
                         color = Color(0xFFE8D9A8), style = MaterialTheme.typography.bodyMedium
                     )
