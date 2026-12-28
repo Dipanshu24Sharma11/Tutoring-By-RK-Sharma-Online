@@ -147,7 +147,9 @@ service cloud.firestore {
       allow read: if approved() && (admin() || customerService() || resource.data.requesterUid == request.auth.uid);
       allow update: if approved() && (admin() || customerService())
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response','status','handledBy','updatedAt'])
-        && request.resource.data.status in ['open','in_progress','resolved'];
+        && request.resource.data.status in ['open','in_progress','resolved']
+        && request.resource.data.handledBy == request.auth.uid
+        && request.resource.data.response is string;
       allow delete: if admin();
     }
 
