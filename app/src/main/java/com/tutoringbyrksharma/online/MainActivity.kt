@@ -278,7 +278,7 @@ private object Repository {
     // Community Chat is the only section where teachers can see the Teachers batch.
     fun observeCommunityBatches(profile: Profile, done: (List<BatchItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
         val query = when {
-            profile.role == "admin" -> db.collection("batches")
+            profile.role in listOf("admin", "customer_service") -> db.collection("batches")
             profile.role == "teacher" -> db.collection("batches").whereArrayContains("teacherIds", profile.uid)
             else -> db.collection("batches").whereArrayContains("studentIds", profile.uid)
         }
@@ -657,6 +657,7 @@ private object Repository {
     }
 
     fun setUserBatches(user: Profile, selectedBatchIds: Set<String>, done: (String?) -> Unit) {
+        if (user.role !in listOf("teacher", "student")) { done("Only students and teachers can be assigned to batches."); return }
         val field = if (user.role == "teacher") "teacherIds" else "studentIds"
         val write = db.batch()
         write.update(db.collection("users").document(user.uid), "batchIds", selectedBatchIds.toList())
@@ -977,7 +978,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             when(page) {
                 "Home" -> Dashboard(profile) { page = it }
                 "Classes" -> FeedScreen("Classes", profile)
-                "Assignments" -> FeedScreen("Assignments", profile) { page = "Submissions" }
+                "Assignments" -> if (profile.role != "customer_service") FeedScreen("Assignments", profile) { page = "Submissions" } else Dashboard(profile) { page = it }
                 "Materials" -> FeedScreen("Materials", profile)
                 "Community" -> CommunityScreen(profile)
                 "Users" -> UserManagement()
@@ -987,7 +988,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                     (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
                 }
                 "Batches" -> BatchScreen(profile)
-                "Submissions" -> SubmissionsScreen(profile)
+                "Submissions" -> if (profile.role == "teacher" || profile.role == "admin") SubmissionsScreen(profile) else Dashboard(profile) { page = it }
                 "Attendance" -> AttendanceScreen(profile)
                 "Meetings" -> MeetingScreen(profile) { meeting, asTeacher ->
                     (context as? MainActivity)?.openJitsiMeeting(meeting.id, meeting.roomName, asTeacher)
@@ -1005,7 +1006,8 @@ private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) 
     val entries = buildList {
         add("Profile" to Icons.Default.Person)
         add("Batches" to Icons.Default.Groups)
-        if (profile.role != "admin") add("Timetable" to Icons.Default.CalendarMonth)
+        if (profile.role !in listOf("admin", "customer_service")) add("Timetable" to Icons.Default.CalendarMonth)
+        if (profile.role in listOf("student", "teacher", "customer_service")) add("Service Requests" to Icons.Default.SupportAgent)
         add("Tests" to Icons.Default.Quiz); add("Meetings" to Icons.Default.VideoCall)
         add("Notices" to Icons.Default.Notifications); add("Attendance" to Icons.Default.EventAvailable)
         if (profile.role == "teacher") add("Submissions" to Icons.Default.FactCheck)
@@ -1138,7 +1140,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
     val sections = buildList {
         add(Triple("Classes", Icons.Default.School, "Your lessons and class updates"))
         add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
-        if (profile.role != "admin") add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
+        if (profile.role !in listOf("admin", "customer_service")) add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
         add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
         if (profile.role != "admin") add(Triple("Timetable", Icons.Default.CalendarMonth, "Your upcoming class schedule"))
         add(Triple("Meetings", Icons.Default.VideoCall, "Join live learning sessions"))
@@ -1147,6 +1149,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
         add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
         if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Connect with your classmates"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
+        if (profile.role in listOf("student", "teacher", "customer_service")) add(Triple("Service Requests", Icons.Default.SupportAgent, "Contact or manage support"))
         if (profile.role == "teacher") add(Triple("Submissions", Icons.Default.FactCheck, "Review student homework"))
     }
     val tileColors = listOf(
@@ -2443,6 +2446,8 @@ private fun UserManagement() {
     var error by remember { mutableStateOf("") }
     var showAddUser by remember { mutableStateOf(false) }
     var searchQuery by remember { mutableStateOf("") }
+    var roleFilter by remember { mutableStateOf("student") }
+    var roleMenu by remember { mutableStateOf(false) }
     var batches by remember { mutableStateOf<List<BatchItem>>(emptyList()) }
     var assigningUser by remember { mutableStateOf<Profile?>(null) }
     var deletingUser by remember { mutableStateOf<Profile?>(null) }
@@ -2476,6 +2481,19 @@ private fun UserManagement() {
                 Text("Add User")
             }
         }
+        Box(Modifier.fillMaxWidth()) {
+            OutlinedButton(onClick = { roleMenu = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("Account type: " + mapOf("student" to "Students", "teacher" to "Teachers", "admin" to "Admins",
+                    "customer_service" to "Customer Service", "all" to "All accounts")[roleFilter])
+                Spacer(Modifier.weight(1f)); Icon(Icons.Default.ExpandMore, null)
+            }
+            DropdownMenu(roleMenu, { roleMenu = false }) {
+                listOf("student" to "Students", "teacher" to "Teachers", "admin" to "Admins",
+                    "customer_service" to "Customer Service", "all" to "All accounts").forEach { (value, label) ->
+                    DropdownMenuItem(text = { Text(label) }, onClick = { roleFilter = value; roleMenu = false })
+                }
+            }
+        }
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -2493,7 +2511,7 @@ private fun UserManagement() {
         )
         if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
         val visibleUsers = users.filter { user ->
-            user.status != "deactivated" && (
+            user.status != "deactivated" && (roleFilter == "all" || user.role == roleFilter) && (
                 searchQuery.isBlank() ||
                 user.name.contains(searchQuery.trim(), ignoreCase = true) ||
                 user.email.contains(searchQuery.trim(), ignoreCase = true) ||
@@ -2534,7 +2552,7 @@ private fun UserManagement() {
                                             .addOnFailureListener { error = it.localizedMessage ?: "Update failed" }
                                     })
                                 }
-                                listOf("student", "teacher", "admin").forEach { role ->
+                                listOf("student", "teacher", "admin", "customer_service").forEach { role ->
                                     DropdownMenuItem(text = { Text("Set role: " + role) }, onClick = {
                                         expanded = false
                                         Repository.db.collection("users").document(user.uid).update("role", role)
