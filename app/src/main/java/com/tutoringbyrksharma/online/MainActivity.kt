@@ -1377,8 +1377,10 @@ private fun BatchScreen(profile: Profile) {
     Column(Modifier.fillMaxSize().padding(16.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("My Batches", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                Text("${batches.size} assigned batches", style = MaterialTheme.typography.bodySmall)
+                Text(if (profile.role == "customer_service") "All Batches" else "My Batches",
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                Text(if (profile.role == "customer_service") "${batches.size} total batches" else "${batches.size} assigned batches",
+                    style = MaterialTheme.typography.bodySmall)
             }
             if (profile.role == "admin") Button(onClick = { showCreate = true }) {
                 Icon(Icons.Default.Add, contentDescription = null)
