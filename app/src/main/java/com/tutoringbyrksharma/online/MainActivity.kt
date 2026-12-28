@@ -258,7 +258,7 @@ private object Repository {
     // Normal app sections must never show the reserved Teachers batch.
     fun observeBatches(profile: Profile, done: (List<BatchItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
         val query = when {
-            profile.role == "admin" -> db.collection("batches")
+            profile.role in listOf("admin", "customer_service") -> db.collection("batches")
             profile.role == "teacher" -> db.collection("batches").whereArrayContains("teacherIds", profile.uid)
             else -> db.collection("batches").whereArrayContains("studentIds", profile.uid)
         }
