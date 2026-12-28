@@ -47,8 +47,11 @@ service cloud.firestore {
             && request.auth.uid in get(/databases/$(database)/documents/batches/$(batchId)).data.teacherIds)
         );
     }
+    function customerService() {
+      return approved() && userDoc(request.auth.uid).role == 'customer_service';
+    }
     function canReadBatch(batchId) {
-      return admin() || hasBatch(batchId) || assignedTeacher(batchId);
+      return admin() || customerService() || hasBatch(batchId) || assignedTeacher(batchId);
     }
     function staffForBatch(batchId) {
       return admin() || assignedTeacher(batchId);
@@ -89,7 +92,7 @@ service cloud.firestore {
         && request.resource.data.keys().hasOnly(['name','email','contact','role','approved','status','createdBy','createdAt','batchIds'])
         && request.resource.data.name is string
         && request.resource.data.email is string
-        && request.resource.data.role in ['student','teacher','admin']
+        && request.resource.data.role in ['student','teacher','admin','customer_service']
         && request.resource.data.approved == true
         && request.resource.data.status == 'approved'
         && request.resource.data.createdBy == request.auth.uid
@@ -130,12 +133,30 @@ service cloud.firestore {
         && request.resource.data.online is bool;
       allow delete: if approved() && resource.data.uid == request.auth.uid;
     }
+    match /supportRequests/{requestId} {
+      allow create: if approved()
+        && userDoc(request.auth.uid).role in ['student','teacher']
+        && request.resource.data.requesterUid == request.auth.uid
+        && request.resource.data.requesterEmail == userDoc(request.auth.uid).email
+        && request.resource.data.status == 'open'
+        && request.resource.data.subject is string
+        && request.resource.data.subject.size() > 0
+        && request.resource.data.message is string
+        && request.resource.data.message.size() > 0
+        && request.resource.data.keys().hasOnly(['requesterUid','requesterName','requesterEmail','requesterRole','category','subject','message','status','createdAt','updatedAt']);
+      allow read: if approved() && (admin() || customerService() || resource.data.requesterUid == request.auth.uid);
+      allow update: if approved() && (admin() || customerService())
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['response','status','handledBy','updatedAt'])
+        && request.resource.data.status in ['open','in_progress','resolved'];
+      allow delete: if admin();
+    }
+
     match /deviceTokens/{uid} {
       allow read, create, update, delete: if approved() && request.auth.uid == uid;
     }
 
     match /batches/{batchId} {
-      allow read: if admin()
+      allow read: if admin() || customerService()
         || (approved() && request.auth.uid in resource.data.teacherIds)
         || (approved() && request.auth.uid in resource.data.studentIds);
       allow create, update, delete: if admin();
@@ -195,10 +216,14 @@ service cloud.firestore {
 
     match /{collection}/{docId} {
       // Batch-scoped learning content. Documents must carry a batchId.
-      allow read: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings']
+      allow read: if collection in ['tests','notices','materials','classes','meetings','recordings']
         && resource.data.batchId is string
         && canReadBatch(resource.data.batchId);
+      allow read: if collection == 'assignments' && approved()
+        && userDoc(request.auth.uid).role != 'customer_service'
+        && resource.data.batchId is string && canReadBatch(resource.data.batchId);
       allow read: if collection == 'submissions' && approved()
+        && userDoc(request.auth.uid).role != 'customer_service'
         && (admin() || assignedTeacher(resource.data.batchId) || resource.data.studentId == request.auth.uid);
       allow create: if collection in ['assignments','tests','notices','materials','classes','meetings','recordings','attendance']
         && request.resource.data.batchId is string
