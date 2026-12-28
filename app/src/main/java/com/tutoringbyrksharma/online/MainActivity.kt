@@ -672,11 +672,18 @@ private object Repository {
 private fun TutoringApp() {
     var profile by remember { mutableStateOf<Profile?>(null) }
     var loading by remember { mutableStateOf(Repository.auth.currentUser != null) }
-    var dark by remember { mutableStateOf(false) }
+    var showWelcome by remember { mutableStateOf(Repository.auth.currentUser == null) }
+    var dark by remember { mutableStateOf(true) }
     LaunchedEffect(Unit) {
         val uid = Repository.auth.currentUser?.uid
         if (uid == null) loading = false
         else Repository.getProfile(uid) { value, _ -> profile = value; loading = false }
+    }
+    LaunchedEffect(showWelcome) {
+        if (showWelcome) {
+            kotlinx.coroutines.delay(2200)
+            showWelcome = false
+        }
     }
     val premiumLight = lightColorScheme(
         primary = Color(0xFFFFD76A),
@@ -723,7 +730,8 @@ private fun TutoringApp() {
     MaterialTheme(colorScheme = premiumDark) {
         Surface(Modifier.fillMaxSize()) {
             when {
-                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+                loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color(0xFFFFD76A)) }
+                showWelcome && profile == null -> WelcomeScreen()
                 profile == null -> AuthScreen(
                     onLogin = { email, pass, done ->
                         Repository.signIn(email, pass) { error ->
@@ -779,6 +787,56 @@ private fun ApprovalPendingScreen(status: String, onRefresh: () -> Unit, onLogou
 }
 
 @Composable
+private fun WelcomeScreen() {
+    val gold = Color(0xFFFFD76A)
+    val white = Color(0xFFF7F4EC)
+    Box(
+        Modifier.fillMaxSize().padding(20.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Box(
+                Modifier.size(190.dp)
+                    .padding(8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Default.School, null,
+                    Modifier.size(142.dp),
+                    tint = gold
+                )
+                Icon(
+                    Icons.Default.MenuBook, null,
+                    Modifier.size(72.dp).align(Alignment.BottomCenter),
+                    tint = white
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Edu", color = white, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
+                Text("Connect", color = gold, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("Learn  •  Share  •  Grow", color = white, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(34.dp))
+            Text("Together Towards", color = white, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Text("a Better Future", color = white, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(42.dp))
+            CircularProgressIndicator(
+                Modifier.size(30.dp),
+                color = gold,
+                strokeWidth = 3.dp
+            )
+            Spacer(Modifier.height(12.dp))
+            Text("Welcome to EduConnect", color = gold, style = MaterialTheme.typography.labelLarge)
+        }
+    }
+}
+
+@Composable
 private fun AuthScreen(
     onLogin: (String, String, (String?) -> Unit) -> Unit,
     onRegister: (String, String, String, (String?) -> Unit) -> Unit
@@ -789,30 +847,76 @@ private fun AuthScreen(
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally) {
-        Icon(Icons.Default.School, null, Modifier.size(54.dp), tint = MaterialTheme.colorScheme.primary)
-        Text("EduConnect", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
-        Text(if (registering) "Create your student account" else "Welcome back")
-        if (registering) OutlinedTextField(name, { name = it }, label = { Text("Full name") }, modifier = Modifier.fillMaxWidth())
-        OutlinedTextField(email, { email = it }, label = { Text("Email address") }, modifier = Modifier.fillMaxWidth(),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true)
-        OutlinedTextField(password, { password = it }, label = { Text("Password") }, modifier = Modifier.fillMaxWidth(),
-            visualTransformation = PasswordVisualTransformation(), singleLine = true)
-        if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
-        Button(enabled = !busy && email.isNotBlank() && password.length >= 6 && (!registering || name.isNotBlank()),
-            modifier = Modifier.fillMaxWidth(), onClick = {
+    val gold = Color(0xFFFFD76A)
+    val white = Color(0xFFF7F4EC)
+    val fieldColors = OutlinedTextFieldDefaults.colors(
+        focusedTextColor = white,
+        unfocusedTextColor = white,
+        focusedBorderColor = gold,
+        unfocusedBorderColor = Color(0xFF806B35),
+        focusedLabelColor = gold,
+        unfocusedLabelColor = white,
+        cursorColor = gold,
+        focusedLeadingIconColor = gold,
+        unfocusedLeadingIconColor = white
+    )
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Icons.Default.School, null, Modifier.size(58.dp), tint = gold)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Edu", color = white, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+            Text("Connect", color = gold, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
+        }
+        Spacer(Modifier.height(8.dp))
+        Text(if (registering) "Create your student account" else "Welcome back", color = white)
+        Spacer(Modifier.height(24.dp))
+        if (registering) OutlinedTextField(
+            name, { name = it }, label = { Text("Full name") },
+            modifier = Modifier.fillMaxWidth(), colors = fieldColors, singleLine = true
+        )
+        if (registering) Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            email, { email = it }, label = { Text("Email address") },
+            modifier = Modifier.fillMaxWidth(),
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+            singleLine = true, colors = fieldColors
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedTextField(
+            password, { password = it }, label = { Text("Password") },
+            modifier = Modifier.fillMaxWidth(),
+            visualTransformation = PasswordVisualTransformation(),
+            singleLine = true, colors = fieldColors
+        )
+        if (error.isNotBlank()) {
+            Spacer(Modifier.height(12.dp))
+            Text(error, color = Color(0xFFFF8A80))
+        }
+        Spacer(Modifier.height(20.dp))
+        Button(
+            enabled = !busy && email.isNotBlank() && password.length >= 6 && (!registering || name.isNotBlank()),
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = gold, contentColor = Color(0xFF080808)),
+            onClick = {
                 busy = true
                 val callback: (String?) -> Unit = { result -> busy = false; error = result ?: "" }
                 if (registering) onRegister(name, email, password, callback) else onLogin(email, password, callback)
-            }) {
-            if (busy) CircularProgressIndicator(Modifier.size(20.dp))
-            else Text(if (registering) "Create account" else "Sign in")
+            }
+        ) {
+            if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color(0xFF080808))
+            else Text(if (registering) "Create account" else "Sign in", fontWeight = FontWeight.Bold)
         }
         TextButton(onClick = { registering = !registering; error = "" }) {
-            Text(if (registering) "Already registered? Sign in" else "New student? Create account")
+            Text(
+                if (registering) "Already registered? Sign in" else "New student? Create account",
+                color = gold
+            )
         }
-        Text("Email and password authentication", style = MaterialTheme.typography.labelSmall)
+        Text("Email and password authentication", color = white.copy(alpha = 0.72f), style = MaterialTheme.typography.labelSmall)
     }
 }
 
