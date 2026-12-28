@@ -1017,7 +1017,7 @@ private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) 
         add("Profile" to Icons.Default.Person)
         add("Batches" to Icons.Default.Groups)
         if (profile.role !in listOf("admin", "customer_service")) add("Timetable" to Icons.Default.CalendarMonth)
-        if (profile.role in listOf("student", "teacher", "customer_service")) add("Service Requests" to Icons.Default.SupportAgent)
+        if (profile.role in listOf("student", "teacher", "customer_service")) add("Service Requests" to Icons.Default.HelpOutline)
         if (profile.role != "customer_service") add("Tests" to Icons.Default.Quiz)
         add("Meetings" to Icons.Default.VideoCall)
         if (profile.role != "customer_service") {
@@ -1162,7 +1162,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
         add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
         if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Connect with your classmates"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
-        if (profile.role in listOf("student", "teacher", "customer_service")) add(Triple("Service Requests", Icons.Default.SupportAgent, "Contact or manage support"))
+        if (profile.role in listOf("student", "teacher", "customer_service")) add(Triple("Service Requests", Icons.Default.HelpOutline, "Contact or manage support"))
         if (profile.role == "teacher") add(Triple("Submissions", Icons.Default.FactCheck, "Review student homework"))
     }
     val tileColors = listOf(
