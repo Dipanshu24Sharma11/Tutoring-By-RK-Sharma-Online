@@ -2472,9 +2472,11 @@ private fun ServiceRequestsScreen(profile: Profile) {
     DisposableEffect(profile.uid, profile.role) {
         val q = if (staff) Repository.db.collection("supportRequests")
             else Repository.db.collection("supportRequests").whereEqualTo("requesterUid", profile.uid)
-        val listener = q.orderBy("createdAt", Query.Direction.DESCENDING).addSnapshotListener { snap, e ->
+        val listener = q.addSnapshotListener { snap, e ->
             if (e != null) error = e.localizedMessage ?: "Unable to load requests"
-            else items = snap?.documents ?: emptyList()
+            else items = snap?.documents?.sortedByDescending {
+                it.getTimestamp("createdAt")?.toDate()?.time ?: 0L
+            } ?: emptyList()
         }
         onDispose { listener.remove() }
     }
