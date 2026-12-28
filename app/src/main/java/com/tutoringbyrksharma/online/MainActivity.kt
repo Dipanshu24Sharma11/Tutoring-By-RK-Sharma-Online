@@ -1153,15 +1153,19 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
     }
 
     val sections = buildList {
-        add(Triple("Classes", Icons.Default.School, "Your lessons and class updates"))
-        add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
+        if (profile.role != "customer_service") {
+            add(Triple("Classes", Icons.Default.School, "Your lessons and class updates"))
+            add(Triple("Materials", Icons.Default.MenuBook, "Notes, PDFs and learning links"))
+        }
         if (profile.role !in listOf("admin", "customer_service")) add(Triple("Assignments", Icons.Default.Assignment, "Tasks and due dates"))
-        add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
-        if (profile.role != "admin") add(Triple("Timetable", Icons.Default.CalendarMonth, "Your upcoming class schedule"))
+        if (profile.role != "customer_service") add(Triple("Tests", Icons.Default.Quiz, "Test schedules and details"))
+        if (profile.role !in listOf("admin", "customer_service")) add(Triple("Timetable", Icons.Default.CalendarMonth, "Your upcoming class schedule"))
         add(Triple("Meetings", Icons.Default.VideoCall, "Join live learning sessions"))
         add(Triple("Batches", Icons.Default.Groups, "Your assigned learning groups"))
-        add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance and progress"))
-        add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
+        if (profile.role != "customer_service") {
+            add(Triple("Attendance", Icons.Default.EventAvailable, "Attendance and progress"))
+            add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
+        }
         if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Connect with your classmates"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
         if (profile.role in listOf("student", "teacher", "admin", "customer_service")) add(Triple("Service Requests", Icons.Default.HelpOutline, "Contact or manage support"))
