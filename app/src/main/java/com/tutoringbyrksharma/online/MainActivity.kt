@@ -500,7 +500,9 @@ private object Repository {
 
     fun observeMeetings(profile: Profile, batchId: String,
                         done: (List<MeetingItem>) -> Unit, fail: (String) -> Unit): ListenerRegistration {
-        val query = db.collection("meetings").whereEqualTo("batchId", batchId)
+        val query = if (profile.role == "customer_service" && batchId == "*")
+            db.collection("meetings")
+        else db.collection("meetings").whereEqualTo("batchId", batchId)
         return query.orderBy("createdAt", Query.Direction.DESCENDING)
             .addSnapshotListener { snapshot, error ->
                 if (error != null) fail(error.localizedMessage ?: "Unable to load meetings")
@@ -1578,7 +1580,9 @@ private fun FeedScreen(page: String, profile: Profile, onViewSubmissions: (() ->
     DisposableEffect(profile.uid, profile.role) {
         val listener = Repository.observeBatches(profile, { loaded ->
             batches = loaded
-            if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
+            if (profile.role == "customer_service") {
+                selectedBatchId = "*"
+            } else if (selectedBatchId.isBlank() || loaded.none { it.id == selectedBatchId }) {
                 selectedBatchId = loaded.firstOrNull()?.id ?: ""
             }
         }, { error = it })
@@ -1865,7 +1869,7 @@ private fun MeetingScreen(profile: Profile, onJoin: (MeetingItem, Boolean) -> Un
                 Text("New Meeting")
             }
         }
-        if (batches.isNotEmpty()) {
+        if (batches.isNotEmpty() && profile.role != "customer_service") {
             var batchMenu by remember { mutableStateOf(false) }
             Box(Modifier.fillMaxWidth().padding(vertical = 10.dp)) {
                 OutlinedButton(onClick = { batchMenu = true }, modifier = Modifier.fillMaxWidth()) {
