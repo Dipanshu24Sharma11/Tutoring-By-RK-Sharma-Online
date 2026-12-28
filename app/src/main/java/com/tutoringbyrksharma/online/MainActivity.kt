@@ -932,6 +932,12 @@ private fun AuthScreen(
             if (busy) CircularProgressIndicator(Modifier.size(20.dp), color = Color(0xFF080808))
             else Text(if (registering) "Create account" else "Sign in", fontWeight = FontWeight.Bold)
         }
+        if (!registering) TextButton(enabled = !busy && email.isNotBlank(), onClick = {
+            busy = true
+            Repository.auth.sendPasswordResetEmail(email.trim())
+                .addOnSuccessListener { busy = false; error = "Password reset email sent. Check your inbox." }
+                .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Could not send reset email." }
+        }) { Text("Forgot password?", color = gold) }
         TextButton(onClick = { registering = !registering; error = "" }) {
             Text(
                 if (registering) "Already registered? Sign in" else "New student? Create account",
@@ -977,6 +983,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
         Box(Modifier.padding(padding).fillMaxSize()) {
             when(page) {
                 "Home" -> Dashboard(profile) { page = it }
+                "Service Requests" -> ServiceRequestsScreen(profile)
                 "Classes" -> FeedScreen("Classes", profile)
                 "Assignments" -> if (profile.role != "customer_service") FeedScreen("Assignments", profile) { page = "Submissions" } else Dashboard(profile) { page = it }
                 "Materials" -> FeedScreen("Materials", profile)
@@ -2439,6 +2446,90 @@ private fun CommunityScreen(profile: Profile) {
     }
 }
 
+
+@Composable
+private fun ServiceRequestsScreen(profile: Profile) {
+    val staff = profile.role == "customer_service" || profile.role == "admin"
+    var subject by remember { mutableStateOf("") }
+    var message by remember { mutableStateOf("") }
+    var category by remember { mutableStateOf("General help") }
+    var items by remember { mutableStateOf<List<com.google.firebase.firestore.DocumentSnapshot>>(emptyList()) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var selectedId by remember { mutableStateOf("") }
+    var reply by remember { mutableStateOf("") }
+    DisposableEffect(profile.uid, profile.role) {
+        val q = if (staff) Repository.db.collection("supportRequests")
+            else Repository.db.collection("supportRequests").whereEqualTo("requesterUid", profile.uid)
+        val listener = q.orderBy("createdAt", Query.Direction.DESCENDING).addSnapshotListener { snap, e ->
+            if (e != null) error = e.localizedMessage ?: "Unable to load requests"
+            else items = snap?.documents ?: emptyList()
+        }
+        onDispose { listener.remove() }
+    }
+    LazyColumn(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        item { Text(if (staff) "Customer Service Inbox" else "My Service Requests",
+            style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold) }
+        if (!staff) item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(category, { category = it }, label = { Text("Category") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(subject, { subject = it }, label = { Text("Subject") }, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(message, { message = it }, label = { Text("Describe your issue") }, modifier = Modifier.fillMaxWidth(), minLines = 3)
+                Button(enabled = !busy && subject.isNotBlank() && message.isNotBlank(), onClick = {
+                    busy = true
+                    Repository.db.collection("supportRequests").add(mapOf(
+                        "requesterUid" to profile.uid, "requesterName" to profile.name,
+                        "requesterEmail" to profile.email, "requesterRole" to profile.role,
+                        "category" to category, "subject" to subject.trim(), "message" to message.trim(),
+                        "status" to "open", "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )).addOnSuccessListener { busy = false; subject = ""; message = ""; error = "Request submitted." }
+                        .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Request failed." }
+                }, modifier = Modifier.fillMaxWidth()) { Text("Submit request") }
+            }
+        }
+        if (error.isNotBlank()) item { Text(error, color = MaterialTheme.colorScheme.error) }
+        if (items.isEmpty()) item { Text("No requests yet.") }
+        items(items, key = { it.id }) { doc ->
+            Card(Modifier.fillMaxWidth().clickable { selectedId = doc.id; reply = doc.getString("response") ?: "" }) {
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(doc.getString("subject") ?: "Support request", fontWeight = FontWeight.Bold)
+                    Text((doc.getString("status") ?: "open").uppercase(), color = MaterialTheme.colorScheme.primary)
+                    if (staff) Text((doc.getString("requesterName") ?: "") + " • " + (doc.getString("requesterEmail") ?: ""),
+                        style = MaterialTheme.typography.bodySmall)
+                    Text(doc.getString("message") ?: "")
+                    val answer = doc.getString("response") ?: ""
+                    if (answer.isNotBlank()) Text("Reply: " + answer)
+                }
+            }
+        }
+    }
+    val current = items.firstOrNull { it.id == selectedId }
+    if (current != null) AlertDialog(
+        onDismissRequest = { selectedId = "" },
+        title = { Text(current.getString("subject") ?: "Request") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(current.getString("message") ?: "")
+                if (staff) OutlinedTextField(reply, { reply = it }, label = { Text("Reply / resolution") }, minLines = 3)
+                else Text("Status: " + (current.getString("status") ?: "open"))
+            }
+        },
+        confirmButton = {
+            if (staff) TextButton(enabled = !busy, onClick = {
+                busy = true
+                Repository.db.collection("supportRequests").document(selectedId).update(mapOf(
+                    "response" to reply.trim(), "status" to if (reply.isBlank()) "in_progress" else "resolved",
+                    "handledBy" to profile.uid, "updatedAt" to FieldValue.serverTimestamp()
+                )).addOnSuccessListener { busy = false; selectedId = "" }
+                    .addOnFailureListener { busy = false; error = it.localizedMessage ?: "Update failed." }
+            }) { Text("Save / resolve") }
+            else TextButton(onClick = { selectedId = "" }) { Text("Close") }
+        },
+        dismissButton = { TextButton(onClick = { selectedId = "" }) { Text("Done") } }
+    )
+}
+
 @Composable
 private fun UserManagement() {
     val context = LocalContext.current
@@ -2655,9 +2746,15 @@ private fun AddUserDialog(context: Context, onDismiss: () -> Unit, onCreated: ()
                 OutlinedTextField(password, { password = it }, label = { Text("Temporary password (min. 6 characters)") },
                     visualTransformation = PasswordVisualTransformation(), singleLine = true)
                 Text("Account role", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = role == "student", onClick = { role = "student" }, label = { Text("Student") })
-                    FilterChip(selected = role == "teacher", onClick = { role = "teacher" }, label = { Text("Teacher") })
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = role == "student", onClick = { role = "student" }, label = { Text("Student") })
+                        FilterChip(selected = role == "teacher", onClick = { role = "teacher" }, label = { Text("Teacher") })
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = role == "admin", onClick = { role = "admin" }, label = { Text("Admin") })
+                        FilterChip(selected = role == "customer_service", onClick = { role = "customer_service" }, label = { Text("Customer Service") })
+                    }
                 }
                 Text("The new account will be approved automatically.", style = MaterialTheme.typography.bodySmall)
                 if (error.isNotBlank()) Text(error, color = MaterialTheme.colorScheme.error)
