@@ -788,50 +788,69 @@ private fun ApprovalPendingScreen(status: String, onRefresh: () -> Unit, onLogou
 
 @Composable
 private fun WelcomeScreen() {
-    val gold = Color(0xFFFFD76A)
+    val gold = Color(0xFFFFC928)
     val white = Color(0xFFF7F4EC)
-    Box(
-        Modifier.fillMaxSize().padding(20.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Box(
-                Modifier.size(190.dp)
-                    .padding(8.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    Icons.Default.School, null,
-                    Modifier.size(142.dp),
-                    tint = gold
-                )
-                Icon(
-                    Icons.Default.MenuBook, null,
-                    Modifier.size(72.dp).align(Alignment.BottomCenter),
-                    tint = white
-                )
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        androidx.compose.foundation.Canvas(Modifier.fillMaxSize()) {
+            val w = size.width
+            val h = size.height
+            val top = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, 0f); lineTo(w * 0.48f, 0f); lineTo(0f, h * 0.23f); close()
             }
-            Spacer(Modifier.height(18.dp))
+            drawPath(top, gold.copy(alpha = 0.92f))
+            val topShade = androidx.compose.ui.graphics.Path().apply {
+                moveTo(0f, h * 0.16f); lineTo(w * 0.34f, 0f); lineTo(w * 0.48f, 0f); lineTo(0f, h * 0.29f); close()
+            }
+            drawPath(topShade, Color(0xFF6D4700))
+            val bottom = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w, h * 0.76f); lineTo(w, h); lineTo(w * 0.54f, h); close()
+            }
+            drawPath(bottom, gold.copy(alpha = 0.92f))
+            val bottomShade = androidx.compose.ui.graphics.Path().apply {
+                moveTo(w, h * 0.84f); lineTo(w, h); lineTo(w * 0.68f, h); close()
+            }
+            drawPath(bottomShade, Color(0xFF6D4700))
+            for (i in 0..45) {
+                val x = (i % 9) * w * 0.012f
+                val y = (i / 9) * h * 0.012f
+                drawCircle(gold.copy(alpha = 0.28f), radius = 1.4f, center = androidx.compose.ui.geometry.Offset(x + 8f, y + 8f))
+                drawCircle(gold.copy(alpha = 0.18f), radius = 1.1f, center = androidx.compose.ui.geometry.Offset(w - x - 8f, h - y - 8f))
+            }
+        }
+        Column(
+            Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 30.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Spacer(Modifier.weight(1.05f))
+            Icon(Icons.Default.School, null, Modifier.size(112.dp), tint = gold)
+            Icon(Icons.Default.MenuBook, null, Modifier.size(72.dp), tint = white)
+            Spacer(Modifier.height(10.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Edu", color = white, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
                 Text("Connect", color = gold, style = MaterialTheme.typography.displaySmall, fontWeight = FontWeight.ExtraBold)
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(34.dp).height(1.dp).background(gold))
+                Spacer(Modifier.width(10.dp))
+                Text("Learn  •  Share  •  Grow", color = white, style = MaterialTheme.typography.titleMedium)
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.width(34.dp).height(1.dp).background(gold))
+            }
+            Spacer(Modifier.weight(0.72f))
+            Text("Together Towards", color = white, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Text("a Better Future", color = white, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.height(10.dp))
+            Box(Modifier.width(150.dp).height(2.dp).background(gold))
+            Spacer(Modifier.weight(0.82f))
+            Icon(Icons.Default.MenuBook, null, Modifier.size(38.dp), tint = gold)
             Spacer(Modifier.height(8.dp))
-            Text("Learn  •  Share  •  Grow", color = white, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(34.dp))
-            Text("Together Towards", color = white, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            Text("a Better Future", color = white, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.height(42.dp))
-            CircularProgressIndicator(
-                Modifier.size(30.dp),
-                color = gold,
-                strokeWidth = 3.dp
-            )
+            Text("Loading...", color = white, style = MaterialTheme.typography.bodyMedium)
             Spacer(Modifier.height(12.dp))
-            Text("Welcome to EduConnect", color = gold, style = MaterialTheme.typography.labelLarge)
+            Box(Modifier.fillMaxWidth(0.62f).height(7.dp).background(Color.Transparent, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)).border(1.dp, gold, androidx.compose.foundation.shape.RoundedCornerShape(8.dp))) {
+                Box(Modifier.fillMaxWidth(0.52f).fillMaxHeight().background(gold, androidx.compose.foundation.shape.RoundedCornerShape(8.dp)))
+            }
+            Spacer(Modifier.height(18.dp))
         }
     }
 }
