@@ -1041,26 +1041,26 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
             Card(
                 Modifier.fillMaxWidth(),
                 shape = MaterialTheme.shapes.extraLarge,
-                colors = CardDefaults.cardColors(containerColor = Color(0xFF29236F)),
+                colors = CardDefaults.cardColors(containerColor = Color(0xFF111111)),
                 elevation = CardDefaults.cardElevation(defaultElevation = 5.dp)
             ) {
                 Column(Modifier.fillMaxWidth().padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(greeting, style = MaterialTheme.typography.labelMedium,
-                        color = Color(0xFFC9C4FF), fontWeight = FontWeight.Bold)
+                        color = Color(0xFFFFD76A), fontWeight = FontWeight.Bold)
                     Text("Hey, ${profile.name.substringBefore(" ")}!", style = MaterialTheme.typography.headlineMedium,
-                        color = Color.White, fontWeight = FontWeight.ExtraBold)
+                        color = Color(0xFFFFD76A), fontWeight = FontWeight.ExtraBold)
                     Text(
                         if (profile.role == "teacher") "Your classroom is ready. Let's make today count."
                         else if (profile.role == "admin") "Your learning platform is ready to manage."
                         else "Small steps every day lead to big achievements.",
-                        color = Color(0xFFE5E3FF), style = MaterialTheme.typography.bodyMedium
+                        color = Color(0xFFE8D9A8), style = MaterialTheme.typography.bodyMedium
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(color = Color(0xFF5146D8), shape = MaterialTheme.shapes.large) {
+                        Surface(color = Color(0xFF3A2C10), shape = MaterialTheme.shapes.large) {
                             Text(profile.role.replaceFirstChar { it.uppercase() }, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 color = Color.White, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                         }
-                        Surface(color = Color(0xFF423B91), shape = MaterialTheme.shapes.large) {
+                        Surface(color = Color(0xFF242018), shape = MaterialTheme.shapes.large) {
                             Text("${batches.size} ${if (batches.size == 1) "batch" else "batches"}",
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                                 color = Color.White, style = MaterialTheme.typography.labelMedium)
