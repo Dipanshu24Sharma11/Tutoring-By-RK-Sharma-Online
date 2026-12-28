@@ -266,8 +266,10 @@ private object Repository {
             if (error != null) fail(error.localizedMessage ?: "Unable to load batches")
             else done(snapshot?.documents
                 ?.filterNot { d ->
-                    d.getString("systemType") == "teachers" ||
+                    profile.role != "customer_service" && (
+                        d.getString("systemType") == "teachers" ||
                         d.getString("name")?.trim()?.equals("Teachers", ignoreCase = true) == true
+                    )
                 }
                 ?.map { d ->
                     BatchItem(d.id, d.getString("name") ?: "Unnamed batch", d.getString("course") ?: "")
@@ -955,8 +957,9 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
     val context = LocalContext.current
     var page by remember { mutableStateOf("Home") }
     var publishDialog by remember { mutableStateOf(false) }
-    val tabs = listOf("Home", "Classes", if (profile.role == "admin") "Materials" else "Assignments",
-        if (profile.role == "admin") "Users" else "Community", "More")
+    val tabs = if (profile.role == "customer_service") listOf("Home", "Batches", "Meetings", "Community", "More")
+        else listOf("Home", "Classes", if (profile.role == "admin") "Materials" else "Assignments",
+            if (profile.role == "admin") "Users" else "Community", "More")
     val staff = profile.role == "admin" || profile.role == "teacher"
     Scaffold(topBar = { TopAppBar(title = { Column {
         Text("EduConnect", fontWeight = FontWeight.Bold)
@@ -1015,8 +1018,11 @@ private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) 
         add("Batches" to Icons.Default.Groups)
         if (profile.role !in listOf("admin", "customer_service")) add("Timetable" to Icons.Default.CalendarMonth)
         if (profile.role in listOf("student", "teacher", "customer_service")) add("Service Requests" to Icons.Default.SupportAgent)
-        add("Tests" to Icons.Default.Quiz); add("Meetings" to Icons.Default.VideoCall)
-        add("Notices" to Icons.Default.Notifications); add("Attendance" to Icons.Default.EventAvailable)
+        if (profile.role != "customer_service") add("Tests" to Icons.Default.Quiz)
+        add("Meetings" to Icons.Default.VideoCall)
+        if (profile.role != "customer_service") {
+            add("Notices" to Icons.Default.Notifications); add("Attendance" to Icons.Default.EventAvailable)
+        }
         if (profile.role == "teacher") add("Submissions" to Icons.Default.FactCheck)
         if (profile.role == "admin") add("Users" to Icons.Default.People)
     }
