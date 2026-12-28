@@ -2631,7 +2631,7 @@ private fun UserManagement() {
                                 style = MaterialTheme.typography.bodySmall)
                         }
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            if (user.role != "admin") TextButton(onClick = { assigningUser = user }) { Text("Assign") }
+                            if (user.role == "student" || user.role == "teacher") TextButton(onClick = { assigningUser = user }) { Text("Assign") }
                             Box {
                             TextButton(onClick = { expanded = true }) { Text("Manage") }
                             DropdownMenu(expanded, { expanded = false }) {
