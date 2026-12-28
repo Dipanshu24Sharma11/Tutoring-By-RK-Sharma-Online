@@ -1162,7 +1162,7 @@ private fun Dashboard(profile: Profile, onNavigate: (String) -> Unit) {
         add(Triple("Notices", Icons.Default.Notifications, "Important classroom updates"))
         if (profile.role != "admin") add(Triple("Community", Icons.Default.Forum, "Connect with your classmates"))
         if (profile.role == "admin") add(Triple("Users", Icons.Default.People, "Approve and manage accounts"))
-        if (profile.role in listOf("student", "teacher", "customer_service")) add(Triple("Service Requests", Icons.Default.HelpOutline, "Contact or manage support"))
+        if (profile.role in listOf("student", "teacher", "admin", "customer_service")) add(Triple("Service Requests", Icons.Default.HelpOutline, "Contact or manage support"))
         if (profile.role == "teacher") add(Triple("Submissions", Icons.Default.FactCheck, "Review student homework"))
     }
     val tileColors = listOf(
