@@ -978,7 +978,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
                 "Community" -> Icons.Default.Forum
                 else -> Icons.Default.MoreHoriz
             }
-            NavigationBarItem(selected = page == tab || (tab == "More" && page in listOf("Profile","Batches","Timetable","Tests","Meetings","Notices","Attendance","Submissions")),
+            NavigationBarItem(selected = page == tab || (tab == "More" && page in listOf("Profile","What’s New","Batches","Timetable","Tests","Meetings","Notices","Attendance","Submissions")),
                 onClick = { page = tab }, icon = { Icon(icon, tab) }, label = { Text(tab) })
         } }
     }, floatingActionButton = {
@@ -989,6 +989,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
             when(page) {
                 "Home" -> Dashboard(profile) { page = it }
                 "Service Requests" -> ServiceRequestsScreen(profile)
+                "What’s New" -> ReleaseNotesScreen()
                 "Classes" -> FeedScreen("Classes", profile)
                 "Assignments" -> if (profile.role != "customer_service") FeedScreen("Assignments", profile) { page = "Submissions" } else Dashboard(profile) { page = it }
                 "Materials" -> FeedScreen("Materials", profile)
@@ -1017,6 +1018,7 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
 private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) -> Unit) {
     val entries = buildList {
         add("Profile" to Icons.Default.Person)
+        add("What’s New" to Icons.Default.NewReleases)
         add("Batches" to Icons.Default.Groups)
         if (profile.role !in listOf("admin", "customer_service")) add("Timetable" to Icons.Default.CalendarMonth)
         if (profile.role in listOf("student", "teacher", "customer_service")) add("Service Requests" to Icons.Default.HelpOutline)
@@ -1048,6 +1050,92 @@ private fun MoreScreen(profile: Profile, logout: () -> Unit, navigate: (String) 
             }
         } }
         item { OutlinedButton(onClick = logout, modifier = Modifier.fillMaxWidth()) { Icon(Icons.Default.Logout, null); Spacer(Modifier.width(8.dp)); Text("Logout") } }
+    }
+}
+
+@Composable
+private fun ReleaseNotesScreen() {
+    val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("educonnect_release_notes", Context.MODE_PRIVATE) }
+    var markedRead by remember { mutableStateOf(prefs.getBoolean("customer_service_update_read", false)) }
+    var expanded by remember { mutableStateOf(setOf(0)) }
+    val sections = listOf(
+        Triple("A dedicated Customer Service role", "A new account type built for support. Admins can create Customer Service accounts from User Management, and the Users area now separates Students, Teachers, Admins and Customer Service.", Icons.Default.SupportAgent),
+        Triple("Get help without leaving EduConnect", "Students and teachers can raise support requests in the app. The support team can review requests, reply, and move them through Open, In Progress and Resolved.", Icons.Default.Forum),
+        Triple("Safer password recovery", "If you need help signing in, the support team can send a secure password-reset email. Staff cannot view or choose your password.", Icons.Default.LockReset),
+        Triple("Clearer account and batch management", "Account categories are easier to browse. Customer Service accounts are kept out of batch assignment, while support staff can view the batches and meetings they need to help users.", Icons.Default.Groups),
+        Triple("Role-based access", "Customer Service has access to support areas, batches, meetings and community chat. Assignment content and student submissions remain unavailable to this role.", Icons.Default.AdminPanelSettings),
+        Triple("A smoother support experience", "The support workspace is focused on the tools needed to answer questions and follow up on requests, while keeping other app areas separate.", Icons.Default.AutoAwesome)
+    )
+    LazyColumn(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        item {
+            Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color(0xFF1A160D))) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Default.AutoAwesome, null, tint = Color(0xFFFFD76A))
+                        Spacer(Modifier.width(8.dp))
+                        Text("THE LATEST UPDATE", color = Color(0xFFFFD76A), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.weight(1f))
+                        if (markedRead) AssistChip(onClick = {}, label = { Text("Read") }, leadingIcon = { Icon(Icons.Default.CheckCircle, null) })
+                    }
+                    Text("Support just got smarter.", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = Color(0xFFFFD76A))
+                    Text("Meet the new Customer Service experience in EduConnect.", color = Color.White.copy(alpha = 0.86f))
+                    Text("CUSTOMER SERVICE UPDATE", style = MaterialTheme.typography.labelSmall, color = Color(0xFFE8C66A))
+                }
+            }
+        }
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Explore what’s new", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${sections.size} updates", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+            }
+            Text("Tap any card to see the details.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
+        items(sections.size) { index ->
+            val (heading, description, icon) = sections[index]
+            val isExpanded = index in expanded
+            Card(
+                Modifier.fillMaxWidth().clickable {
+                    expanded = if (isExpanded) expanded - index else expanded + index
+                }
+            ) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
+                        Spacer(Modifier.width(12.dp))
+                        Text(heading, modifier = Modifier.weight(1f), fontWeight = FontWeight.SemiBold)
+                        Icon(if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, "Expand details")
+                    }
+                    if (isExpanded) {
+                        Text(description, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        }
+        item {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.fillMaxWidth().padding(18.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Icon(Icons.Default.CheckCircle, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                    Text(if (markedRead) "You’re all caught up!" else "That’s the update.")
+                    Text("Thanks for learning, sharing and growing with EduConnect.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Button(
+                        onClick = {
+                            prefs.edit().putBoolean("customer_service_update_read", true).apply()
+                            markedRead = true
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.DoneAll, null)
+                        Spacer(Modifier.width(8.dp))
+                        Text(if (markedRead) "Read • Got it" else "Got it — mark as read")
+                    }
+                }
+            }
+            Text("EduConnect • Learn · Share · Grow", modifier = Modifier.fillMaxWidth(), textAlign = androidx.compose.ui.text.style.TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+        }
     }
 }
 
