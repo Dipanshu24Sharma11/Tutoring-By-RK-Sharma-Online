@@ -891,7 +891,11 @@ private fun AuthScreen(
         verticalArrangement = Arrangement.Center,
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Icon(Icons.Default.School, null, Modifier.size(58.dp), tint = gold)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+            Icon(Icons.Default.School, "EduConnect logo", Modifier.size(58.dp), tint = gold)
+            Spacer(Modifier.width(8.dp))
+            Icon(Icons.Default.MenuBook, "EduConnect learning", Modifier.size(46.dp), tint = white)
+        }
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Edu", color = white, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.ExtraBold)
@@ -963,9 +967,13 @@ private fun MainScreen(profile: Profile, dark: Boolean, toggleTheme: () -> Unit,
         else listOf("Home", "Classes", if (profile.role == "admin") "Materials" else "Assignments",
             if (profile.role == "admin") "Users" else "Community", "More")
     val staff = profile.role == "admin" || profile.role == "teacher"
-    Scaffold(topBar = { TopAppBar(title = { Column {
-        Text("EduConnect", fontWeight = FontWeight.Bold)
-        Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+    Scaffold(topBar = { TopAppBar(title = { Row(verticalAlignment = Alignment.CenterVertically) {
+        Icon(Icons.Default.School, "EduConnect logo", Modifier.size(30.dp), tint = MaterialTheme.colorScheme.primary)
+        Spacer(Modifier.width(8.dp))
+        Column {
+            Text("EduConnect", fontWeight = FontWeight.Bold)
+            Text(profile.name + " • " + profile.role.uppercase(), style = MaterialTheme.typography.labelSmall)
+        }
     } }, actions = { IconButton(onClick = toggleTheme) {
         Icon(if (dark) Icons.Default.LightMode else Icons.Default.DarkMode, "Theme")
     } }) }, bottomBar = {
